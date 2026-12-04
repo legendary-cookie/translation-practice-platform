@@ -990,6 +990,8 @@ export const zhCN: Record<string, string> = {
   "Add both the source and your translation or revision.": "请填写原文以及译文或修改。",
   "This card could not be saved. Your text remains in the form; try again.": "无法保存卡片，文字仍保留在表单中，请重试。",
   "Your review could not be saved. The card is still due; try again.": "无法保存复习结果，此卡片仍计入到期复习，请重试。",
+  "This card was changed in another tab. The latest version is shown now; make your change again.": "此卡片已在另一个标签页中被修改。现已显示最新版本，请重新操作。",
+  "This card was changed in another tab, so your edit was not saved. Your text remains in the form; reopen the card to edit its latest version.": "此卡片已在另一个标签页中被修改，因此你的编辑未保存。文字仍保留在表单中；请重新打开卡片，在最新版本上编辑。",
   "This learning status could not be saved. Try again.": "无法保存此学习状态，请重试。",
   "Delete this saved learning card?": "删除此已存学习卡片？",
   "The card could not be deleted. It remains saved on this device.": "无法删除卡片，它仍保存在本设备上。",

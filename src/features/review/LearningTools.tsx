@@ -1,7 +1,7 @@
 import { t } from '../../i18n'
 import { DIMENSION_LABELS } from '../../domain/profile'
 import { useEffect, useRef, useState } from 'react'
-import { database, subscribeToDataCleared } from '../../storage/database'
+import { database, LearningCardConflictError, subscribeToDataCleared, subscribeToLearningCardsChanged } from '../../storage/database'
 import { LANGUAGE_CATALOG, LANGUAGE_CODES, getLanguage } from '../../domain/languages'
 import type { LanguageCode } from '../../domain/types'
 import { newReviewState, nextActiveReviewAt, reviewCard, type LearningCard } from '../../domain/learning'
@@ -38,8 +38,25 @@ export function LearningTools() {
     const epoch = generation.current
     void database.listLearningCards().then((value) => { if (alive && epoch === generation.current) { setCards(value); setStatus('ready') } }).catch(() => { if (alive) setStatus('failed') })
     const unsubscribe = subscribeToDataCleared(() => { generation.current += 1; setCards([]); setEditing(undefined); setSource(''); setTarget(''); setNotes(''); setDrillCard(undefined); setStatus('ready') })
-    return () => { alive = false; unsubscribe() }
+    // Another tab saved or deleted a card: show its version. An edit open here keeps its loaded revision, so saving it conflicts instead of overwriting.
+    const unsubscribeChanges = subscribeToLearningCardsChanged(() => { void refresh() })
+    // Cards fall due while the page stays open.
+    const clock = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => { alive = false; unsubscribe(); unsubscribeChanges(); window.clearInterval(clock) }
   }, [])
+  async function refresh() {
+    const epoch = generation.current
+    try { const value = await database.listLearningCards(); if (epoch === generation.current) { setCards(value); setNow(Date.now()) } }
+    catch { /* Keep the cards already shown; the next save still checks for conflicts. */ }
+  }
+  /** Shows the other tab's version and asks the learner to repeat the change on it. Returns true for a conflict. */
+  async function handleConflict(error: unknown): Promise<boolean> {
+    if (!(error instanceof LearningCardConflictError)) return false
+    await refresh()
+    setRevealed(false)
+    setError('This card was changed in another tab. The latest version is shown now; make your change again.')
+    return true
+  }
   const due = cards.filter((card) => !card.mastered && Date.parse(card.review.dueAt) <= now).sort((a, b) => a.review.dueAt.localeCompare(b.review.dueAt))
   const current = due[0]
   const nextReviewAt = nextActiveReviewAt(cards)
@@ -50,8 +67,15 @@ export function LearningTools() {
     const epoch = generation.current
     setBusy(true); setError(undefined)
     const card: LearningCard = { ...editing, id: editing?.id ?? crypto.randomUUID(), kind: editing?.kind ?? (tab === 'mistake' ? 'mistake' : 'glossary'), source, target, notes, sourceLanguage, targetLanguage, createdAt: editing?.createdAt ?? new Date().toISOString(), review: editing?.review ?? newReviewState() }
-    try { await database.saveLearningCard(card); if (epoch !== generation.current) return; setCards((items) => [...items.filter((item) => item.id !== card.id), card]); resetForm() }
-    catch { setError('This card could not be saved. Your text remains in the form; try again.') }
+    try {
+      const saved = editing ? await database.updateLearningCard(card) : (await database.saveLearningCard(card), { ...card, revision: 0 })
+      if (epoch !== generation.current) return
+      setCards((items) => [...items.filter((item) => item.id !== saved.id), saved]); resetForm()
+    }
+    catch (error) {
+      if (editing && error instanceof LearningCardConflictError) { await refresh(); setError('This card was changed in another tab, so your edit was not saved. Your text remains in the form; reopen the card to edit its latest version.'); return }
+      setError('This card could not be saved. Your text remains in the form; try again.')
+    }
     finally { setBusy(false) }
   }
   async function grade(value: 1 | 2 | 3 | 4) {
@@ -59,16 +83,16 @@ export function LearningTools() {
     const epoch = generation.current
     setBusy(true); setError(undefined)
     const updated = { ...current, review: reviewCard(current.review, value) }
-    try { await database.saveLearningCard(updated); if (epoch !== generation.current) return; setCards((items) => items.map((item) => item.id === updated.id ? updated : item)); setRevealed(false); setNow(Date.now()) }
-    catch { setError('Your review could not be saved. The card is still due; try again.') }
+    try { const saved = await database.updateLearningCard(updated); if (epoch !== generation.current) return; setCards((items) => items.map((item) => item.id === saved.id ? saved : item)); setRevealed(false); setNow(Date.now()) }
+    catch (error) { if (!await handleConflict(error)) setError('Your review could not be saved. The card is still due; try again.') }
     finally { setBusy(false) }
   }
   async function toggleMastered(card: LearningCard) {
     const epoch = generation.current
     setBusy(true)
     const updated = { ...card, mastered: !card.mastered }
-    try { await database.saveLearningCard(updated); if (epoch === generation.current) setCards((items) => items.map((item) => item.id === card.id ? updated : item)) }
-    catch { setError('This learning status could not be saved. Try again.') }
+    try { const saved = await database.updateLearningCard(updated); if (epoch === generation.current) setCards((items) => items.map((item) => item.id === card.id ? saved : item)) }
+    catch (error) { if (!await handleConflict(error)) setError('This learning status could not be saved. Try again.') }
     finally { setBusy(false) }
   }
   async function remove(card: LearningCard) {

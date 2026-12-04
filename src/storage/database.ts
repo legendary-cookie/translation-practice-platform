@@ -235,6 +235,39 @@ export function subscribeToDataCleared(listener: (epoch: string) => void): () =>
   }
 }
 
+const LEARNING_CARDS_CHANGED = 'lingo-practice-learning-cards-changed'
+
+/** Thrown when a learning card changed (or was deleted) in another tab since this tab loaded it. */
+export class LearningCardConflictError extends Error {
+  constructor() {
+    super('This card was changed in another tab.')
+    this.name = 'LearningCardConflictError'
+  }
+}
+
+function publishLearningCardsChanged(): void {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      // A short-lived channel: posted messages are still delivered, and nothing stays open between saves.
+      const channel = new BroadcastChannel(LEARNING_CARDS_CHANGED)
+      channel.postMessage({ changedAt: Date.now() })
+      channel.close()
+    }
+  } catch { /* Other tabs still catch conflicts when they save. */ }
+}
+
+/** Calls the listener when another tab saves or deletes a learning card. */
+export function subscribeToLearningCardsChanged(listener: () => void): () => void {
+  let channel: BroadcastChannel | undefined
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(LEARNING_CARDS_CHANGED)
+      channel.addEventListener('message', listener)
+    }
+  } catch { /* Conflicts are still caught when saving. */ }
+  return () => { channel?.removeEventListener('message', listener); channel?.close() }
+}
+
 function mergeExamRunRecoverySnapshots(runs: ActiveExamRun[], completedRunIds: Set<string>): ActiveExamRun[] {
   const storage = getLocalStorage()
   const runsById = new Map(runs
@@ -458,11 +491,37 @@ export const database = {
   async listLearningCards(): Promise<LearningCard[]> {
     return (await getDatabase()).getAll('learningCards')
   },
+  /** Adds a new card. Use updateLearningCard to change an existing one. */
   async saveLearningCard(card: LearningCard): Promise<void> {
-    await withDataWrite(async () => { await (await getDatabase()).put('learningCards', card) })
+    await withDataWrite(async () => { await (await getDatabase()).put('learningCards', { ...card, revision: card.revision ?? 0 }) })
+    publishLearningCardsChanged()
+  },
+  /**
+   * Saves a change to a card loaded at `card.revision`, in one transaction that first checks no other tab saved a newer
+   * revision or deleted it. Returns the saved card; throws LearningCardConflictError instead of overwriting.
+   */
+  async updateLearningCard(card: LearningCard): Promise<LearningCard> {
+    const saved = await withDataWrite(async () => {
+      const transaction = (await getDatabase()).transaction('learningCards', 'readwrite')
+      const stored = await transaction.store.get(card.id)
+      const expected = card.revision ?? 0
+      // Only existing cards are updated; a missing one was deleted in another tab and must not be recreated.
+      if (!stored || (stored.revision ?? 0) !== expected) {
+        transaction.abort()
+        await transaction.done.catch(() => undefined)
+        throw new LearningCardConflictError()
+      }
+      const next = { ...card, revision: expected + 1 }
+      await transaction.store.put(next)
+      await transaction.done
+      return next
+    })
+    publishLearningCardsChanged()
+    return saved
   },
   async deleteLearningCard(id: string): Promise<void> {
     await withDataWrite(async () => { await (await getDatabase()).delete('learningCards', id) })
+    publishLearningCardsChanged()
   },
   async listSessions(): Promise<SessionRecord[]> {
     const db = await getDatabase()

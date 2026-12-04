@@ -68,3 +68,32 @@ test('the panel shows unchecked figures apart from missing and matched ones', ()
   assert.match(html, /Possibly written in words/)
   assert.doesNotMatch(html, /offline-check__list--missing/)
 })
+
+test('review follow-up: signs', () => {
+  // An explicit plus written on one side only is a sign the learner must check.
+  assert.deepEqual(statuses('温差为+5度。', 'The difference was 5 degrees.'), ['unchecked'])
+  // A minus right after a comma is still a sign.
+  assert.deepEqual(statuses('温度读数：-3度，-5度。', 'Readings: −3 and +5 degrees.'), ['found', 'missing'])
+  // A model number after a Chinese character agrees with the hyphenated form.
+  assert.deepEqual(statuses('歼-20战斗机', 'J-20 fighter jet'), ['found'])
+  assert.deepEqual(statuses('J-20 fighter jet', '歼-20战斗机', 'en', 'zh'), ['found'])
+})
+
+test('review follow-up: compound figures', () => {
+  // Figures in separate paragraphs are not one figure.
+  const result = checkTranslation({ sourceLanguage: 'zh', targetLanguage: 'en', keyTerms: [],
+    paragraphs: [{ source: '总收入100万元，利润20万元。', reference: '' }], translation: 'Revenue: 1 million\n\n200 thousand in profit.' })
+  assert.deepEqual(result.numbers.map((n) => n.status), ['found', 'found'])
+  // 日元 is a currency, not a date suffix.
+  assert.deepEqual(statuses('价格为1万5000日元。', 'The price was 15,000 yen.'), ['found'])
+})
+
+test('review follow-up: numbers written in words', () => {
+  assert.deepEqual(statuses('增长5%。', 'Growth was five percent.'), ['unchecked'])
+  assert.deepEqual(statuses('Growth was 5%.', '增长了百分之五。', 'en', 'zh'), ['unchecked'])
+  assert.deepEqual(statuses('完成105个项目，新增5个岗位。', 'One hundred and five projects were completed.'), ['unchecked', 'missing'])
+  assert.deepEqual(statuses('23 projects were completed and 3 jobs were added.', 'Завершены двадцать три проекта.', 'en', 'ru'), ['unchecked', 'missing'])
+  assert.deepEqual(statuses('2000 jobs', 'две тысячи рабочих мест', 'en', 'ru'), ['unchecked'])
+  // "a" alone is an article.
+  assert.deepEqual(statuses('完成1个项目', 'a project was completed'), ['missing'])
+})

@@ -76,40 +76,66 @@ type Polarity = 'negative' | 'positive'
 /**
  * `inDate` marks a component of a numeric date such as 2024-03-01, 1.03.2024 or 03/01/2024, whose month position is ambiguous.
  * `polarity` is set only for an explicit sign; `value` is negative for a negative figure.
+ * `softMinus` marks a minus written right after a Chinese character: a sign in "同比-5%", but a hyphen in a model
+ * name such as "歼-20". `hyphen` marks digits after a hyphen that follows a Latin or Cyrillic letter ("J-20", "COVID-19").
  * `spelled` marks a number written in words, which can only make a missing figure "unchecked".
  */
-type NumberToken = { source: string; value: number; kind: FigureKind; start: number; inDate?: boolean; polarity?: Polarity; spelled?: boolean }
+type NumberToken = {
+  source: string; value: number; kind: FigureKind; start: number; inDate?: boolean
+  polarity?: Polarity; softMinus?: boolean; hyphen?: boolean; spelled?: boolean
+}
 
 const isPercentUnit = (unit: string) => /%|％|cent|процент/u.test(unit)
 /** Text before a minus that makes it a range dash ("25 -30", "1万 -2万"), not a sign. */
 const RANGE_LEAD = new RegExp(`(?:\\p{N}|${UNIT})\\s*$`, 'iu')
+type SignReading = Pick<NumberToken, 'polarity' | 'softMinus' | 'hyphen'>
 /**
- * An explicit sign written right before the digits: "-5%", "−3.2", "+12%", or in words: "负5%", "零下5度", "minus 5", "минус 5".
- * A minus after a Latin or Cyrillic letter or a digit is a hyphen ("COVID-19", "25-30"); Chinese writes a sign right
- * after a character ("同比-5%"). A minus followed by a space is a list bullet.
+ * An explicit sign written right before the digits: "-5%", "−3.2", "+12%", "，-5度", or in words: "负5%", "零下5度",
+ * "minus 5", "минус 5". A minus after a Latin or Cyrillic letter or a digit is a hyphen ("COVID-19", "25-30"), and a
+ * minus followed by a space is a list bullet.
  */
-function polarityBefore(text: string, start: number): Polarity | undefined {
+function readSign(text: string, start: number): SignReading {
   const before = text.slice(Math.max(0, start - 40), start)
-  if (/(?:负|零下)\s*$/u.test(before) || /(?<!\p{L})(?:minus|минус)\s+$/iu.test(before)) return 'negative'
-  const sign = /(?<![\p{Script=Latin}\p{Script=Cyrillic}\p{N}.,_])([-−+])$/u.exec(before)
-  if (!sign || RANGE_LEAD.test(before.slice(0, sign.index))) return undefined
-  return sign[1] === '+' ? 'positive' : 'negative'
+  if (/(?:负|零下)\s*$/u.test(before) || /(?<!\p{L})(?:minus|минус)\s+$/iu.test(before)) return { polarity: 'negative' }
+  if (/[\p{Script=Latin}\p{Script=Cyrillic}][-\u2010\u2011]$/u.test(before)) return { hyphen: true }
+  const sign = /(?<![\p{Script=Latin}\p{Script=Cyrillic}\p{N}_])([-\u2212+])$/u.exec(before)
+  if (!sign || RANGE_LEAD.test(before.slice(0, sign.index))) return {}
+  if (sign[1] === '+') return { polarity: 'positive' }
+  return { polarity: 'negative', ...(/\p{Script=Han}$/u.test(before.slice(0, sign.index)) ? { softMinus: true } : {}) }
 }
 
-const ENGLISH_NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
-  'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
-const ENGLISH_TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
-const ENGLISH_SPELLED_PATTERN = new RegExp(String.raw`\b(?:(${ENGLISH_TENS.join('|')})(?:[-\s](${ENGLISH_NUMBER_WORDS.slice(1, 10).join('|')}))?|(${ENGLISH_NUMBER_WORDS.join('|')}|a)\s+(hundred|thousand)|(${ENGLISH_NUMBER_WORDS.join('|')}|hundred|thousand|dozen))\b`, 'giu')
-/** Russian number words in their common case forms, by value. */
-const RUSSIAN_NUMBER_WORDS: [number, string][] = [
+/**
+ * Number words, by language. `add` words add their value ("twenty", "five", "двести"); `times` words multiply what
+ * came before ("hundred", "thousand", "тысяч"). Adjacent words form one number: "one hundred and five" = 105,
+ * "twenty-three" = 23, "двадцать три" = 23, "две тысячи" = 2000.
+ */
+type NumberWord = { value: number; times?: boolean }
+const ENGLISH_NUMBER_WORDS = new Map<string, NumberWord>([
+  ...['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
+    'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'].map((word, value): [string, NumberWord] => [word, { value }]),
+  ...['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'].map((word, i): [string, NumberWord] => [word, { value: (i + 2) * 10 }]),
+  ['dozen', { value: 12 }], ['a', { value: 1 }], ['hundred', { value: 100, times: true }], ['thousand', { value: 1000, times: true }],
+])
+const RUSSIAN_NUMBER_WORDS = new Map<string, NumberWord>(([
   [1, 'один|одна|одно|одного|одной|одному|одним|одном'], [2, 'два|две|двух|двум|двумя'], [3, 'три|трёх|трех|трём|трем|тремя'],
   [4, 'четыре|четырёх|четырех|четырём|четырем|четырьмя'], [5, 'пять|пяти|пятью'], [6, 'шесть|шести|шестью'], [7, 'семь|семи|семью'],
-  [8, 'восемь|восьми|восемью'], [9, 'девять|девяти|девятью'], [10, 'десять|десяти|десятью'], [20, 'двадцать|двадцати'],
-  [30, 'тридцать|тридцати'], [40, 'сорок|сорока'], [50, 'пятьдесят|пятидесяти'], [100, 'сто|ста'], [1000, 'тысяча|тысячи|тысячу|тысяч'],
-]
-const RUSSIAN_SPELLED_PATTERN = new RegExp(`(?<![а-яё])(?:${RUSSIAN_NUMBER_WORDS.map(([, forms]) => forms).join('|')})(?![а-яё])`, 'giu')
-/** Chinese numerals count only before a measure word, so "一些" (some) or "三角洲" (delta) are not numbers. */
-const CHINESE_SPELLED_PATTERN = /[零一二两三四五六七八九十百千]+(?=[个项年倍次名家种位天条座所人岁届期批台辆架艘])/gu
+  [8, 'восемь|восьми|восемью'], [9, 'девять|девяти|девятью'], [10, 'десять|десяти|десятью'], [11, 'одиннадцать|одиннадцати'],
+  [12, 'двенадцать|двенадцати'], [13, 'тринадцать|тринадцати'], [14, 'четырнадцать|четырнадцати'], [15, 'пятнадцать|пятнадцати'],
+  [16, 'шестнадцать|шестнадцати'], [17, 'семнадцать|семнадцати'], [18, 'восемнадцать|восемнадцати'], [19, 'девятнадцать|девятнадцати'],
+  [20, 'двадцать|двадцати'], [30, 'тридцать|тридцати'], [40, 'сорок|сорока'], [50, 'пятьдесят|пятидесяти'], [60, 'шестьдесят|шестидесяти'],
+  [70, 'семьдесят|семидесяти'], [80, 'восемьдесят|восьмидесяти'], [90, 'девяносто|девяноста'], [100, 'сто|ста'], [200, 'двести|двухсот'],
+  [300, 'триста|трёхсот|трехсот'], [400, 'четыреста|четырёхсот|четырехсот'], [500, 'пятьсот|пятисот'], [600, 'шестьсот|шестисот'],
+  [700, 'семьсот|семисот'], [800, 'восемьсот|восьмисот'], [900, 'девятьсот|девятисот'],
+] as [number, string][]).flatMap(([value, forms]) => forms.split('|').map((form): [string, NumberWord] => [form, { value }])))
+for (const form of ['тысяча', 'тысячи', 'тысячу', 'тысяч']) RUSSIAN_NUMBER_WORDS.set(form, { value: 1000, times: true })
+const wordAlternation = (words: Map<string, NumberWord>) => [...words.keys()].sort((a, b) => b.length - a.length).join('|')
+const ENGLISH_WORD_PATTERN = new RegExp(`\\b(?:${wordAlternation(ENGLISH_NUMBER_WORDS)})\\b`, 'giu')
+const RUSSIAN_WORD_PATTERN = new RegExp(`(?<![а-яё])(?:${wordAlternation(RUSSIAN_NUMBER_WORDS)})(?![а-яё])`, 'giu')
+const ENGLISH_WORD_GAP = /^(?:\s+|\s*-\s*|\s+and\s+)$/iu
+const RUSSIAN_WORD_GAP = /^\s+$/u
+const SPELLED_PERCENT_AFTER = /^\s*(?:%|per\s*cent\b|percent\b|процент)/iu
+/** Chinese numerals count only before a measure word, or after 百分之, so "一些" (some) or "三角洲" (delta) are not numbers. */
+const CHINESE_SPELLED_PATTERN = /(百分之)?([零一二两三四五六七八九十百千]+)(?=[个项年倍次名家种位天条座所人岁届期批台辆架艘]|(?<=百分之[零一二两三四五六七八九十百千]+))/gu
 const CHINESE_DIGITS: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
 const CHINESE_MULTIPLIERS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
 
@@ -125,27 +151,34 @@ function parseChineseNumeral(text: string): number | undefined {
 }
 
 function spelledNumberTokens(text: string, language: LanguageCode): NumberToken[] {
-  const spelled = (source: string, value: number, start: number): NumberToken => ({ source, value, kind: 'quantity', start, spelled: true })
-  if (language === 'en') {
-    return [...text.matchAll(ENGLISH_SPELLED_PATTERN)].map((match) => {
-      const [whole, tens, ones, multiplied, multiplier, single] = match
-      const word = (value: string) => value.toLowerCase()
-      const value = tens ? (ENGLISH_TENS.indexOf(word(tens)) + 2) * 10 + (ones ? ENGLISH_NUMBER_WORDS.indexOf(word(ones)) : 0)
-        : multiplied ? (word(multiplied) === 'a' ? 1 : ENGLISH_NUMBER_WORDS.indexOf(word(multiplied))) * (word(multiplier) === 'hundred' ? 100 : 1000)
-          : word(single) === 'hundred' ? 100 : word(single) === 'thousand' ? 1000 : word(single) === 'dozen' ? 12 : ENGLISH_NUMBER_WORDS.indexOf(word(single))
-      return spelled(whole, value, match.index ?? 0)
+  if (language === 'zh') {
+    return [...text.matchAll(CHINESE_SPELLED_PATTERN)].flatMap((match): NumberToken[] => {
+      const value = parseChineseNumeral(match[2])
+      return value === undefined ? [] : [{ source: match[0], value, kind: match[1] ? 'percent' : 'quantity', start: match.index ?? 0, spelled: true }]
     })
   }
-  if (language === 'ru') {
-    return [...text.matchAll(RUSSIAN_SPELLED_PATTERN)].map((match) => {
-      const word = match[0].toLowerCase()
-      const value = RUSSIAN_NUMBER_WORDS.find(([, forms]) => forms.split('|').includes(word))?.[0] ?? Number.NaN
-      return spelled(match[0], value, match.index ?? 0)
-    })
+  const words = language === 'en' ? ENGLISH_NUMBER_WORDS : RUSSIAN_NUMBER_WORDS
+  const gap = language === 'en' ? ENGLISH_WORD_GAP : RUSSIAN_WORD_GAP
+  const matches = [...text.matchAll(language === 'en' ? ENGLISH_WORD_PATTERN : RUSSIAN_WORD_PATTERN)]
+  // Group adjacent number words into one number.
+  const groups: RegExpMatchArray[][] = []
+  for (const match of matches) {
+    const last = groups.at(-1)?.at(-1)
+    if (last && gap.test(text.slice((last.index ?? 0) + last[0].length, match.index ?? 0))) groups.at(-1)!.push(match)
+    else groups.push([match])
   }
-  return [...text.matchAll(CHINESE_SPELLED_PATTERN)].flatMap((match) => {
-    const value = parseChineseNumeral(match[0])
-    return value === undefined ? [] : [spelled(match[0], value, match.index ?? 0)]
+  return groups.flatMap((group): NumberToken[] => {
+    const parts = group.map((match) => words.get(match[0].toLowerCase())!)
+    // A lone "a" is an article, not a number.
+    if (language === 'en' && group.length === 1 && group[0][0].toLowerCase() === 'a') return []
+    let total = 0, current = 0
+    for (const part of parts) {
+      if (!part.times) current += part.value
+      else if (part.value === 100) current = (current || 1) * 100
+      else { total += (current || 1) * part.value; current = 0 }
+    }
+    const start = group[0].index ?? 0, end = (group.at(-1)!.index ?? 0) + group.at(-1)![0].length
+    return [{ source: text.slice(start, end), value: total + current, kind: SPELLED_PERCENT_AFTER.test(text.slice(end)) ? 'percent' : 'quantity', start, spelled: true }]
   })
 }
 
@@ -197,8 +230,10 @@ function joinCompoundFigures(raw: RawFigure[], text: string, language: LanguageC
     const gap = text.slice(head.end, tail.start)
     const joinable = headScale > 1 && tailScale < headScale && Math.abs(tail.value) < headScale
       && !isPercentUnit(head.unit) && !isPercentUnit(tail.unit)
-      && (language === 'zh' ? gap === '' && (tail.unit !== '' || tail.base >= 10) : /^\s+$/u.test(gap) && tailScale > 1)
-      && !(language === 'zh' && /^\s*[年月日号]/u.test(text.slice(tail.end)))
+      // Parts sit on one line: a line break separates two figures ("1 million\n\n200 thousand in profit").
+      && (language === 'zh' ? gap === '' && (tail.unit !== '' || tail.base >= 10) : /^[    \t]+$/u.test(gap) && tailScale > 1)
+      // A year or day after the last part is a date of its own; 日元 (yen) is not.
+      && !(language === 'zh' && /^\s*(?:[年月号]|日(?!元))/u.test(text.slice(tail.end)))
     if (!joinable) { i++; continue }
     joined.splice(i, 2, { ...head, source: text.slice(head.start, tail.end).trim(), end: tail.end, value: head.value + tail.value,
       compound: true, tailScale })
@@ -227,13 +262,14 @@ function numericTokens(text: string, language: LanguageCode, options: { spelled?
     // "3月" is March; "3个月" (three months) stays a quantity.
     const isChineseMonth = language === 'zh' && !token.unit && !token.compound && Number.isInteger(token.base) && token.base >= 1 && token.base <= 12
       && /^\s*月/u.test(normalized.slice(token.end))
-    const polarity = isChineseMonth ? undefined : polarityBefore(normalized, token.start)
+    const sign = isChineseMonth ? {} : readSign(normalized, token.start)
+    const negative = sign.polarity === 'negative'
     return {
-      source: polarity === 'negative' && !/^[-−]/u.test(token.source) ? `-${token.source}` : token.source,
-      value: polarity === 'negative' ? -token.value : token.value,
+      source: negative ? `-${token.source}` : sign.polarity === 'positive' ? `+${token.source}` : token.source,
+      value: negative ? -token.value : token.value,
       kind: isPercentUnit(token.unit) ? 'percent' : isChineseMonth ? 'month' : 'quantity',
       start: token.start,
-      ...(polarity ? { polarity } : {}),
+      ...sign,
     }
   })
   // Numbers written in words are read only from the translation, after blanking out every figure already read.
@@ -286,11 +322,13 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
   const available = translatedTokens.map(() => true)
   const status: FigureStatus[] = sourceTokens.map(() => 'missing')
   const reasons: ('sign' | 'words' | undefined)[] = sourceTokens.map(() => undefined)
-  const negative = (token: NumberToken) => token.polarity === 'negative'
+  // A minus after a Chinese character may be a hyphen ("歼-20" = "J-20"), so it also agrees with a hyphenated figure.
+  const sameSign = (a: NumberToken, b: NumberToken) => a.polarity === b.polarity
+    || (a.softMinus === true && b.hyphen === true) || (b.softMinus === true && a.hyphen === true)
   type SignRule = 'same' | 'unwritten'
   const signsFit = (rule: SignRule, a: NumberToken, b: NumberToken) => rule === 'same'
-    ? negative(a) === negative(b)
-    : negative(a) !== negative(b) && !(a.polarity && b.polarity)
+    ? sameSign(a, b)
+    : !sameSign(a, b) && !(a.polarity && b.polarity)
   let rule: SignRule = 'same'
   const claim = (index: number, accepts: (candidate: NumberToken) => boolean, exact: boolean) => {
     const token = sourceTokens[index], magnitude = Math.abs(token.value)
@@ -329,8 +367,9 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
   }
   for (const index of firstIndexByKey.values()) {
     const token = sourceTokens[index]
-    if (found.get(index) || token.kind !== 'quantity' || token.inDate) continue
-    const match = translatedTokens.findIndex((candidate, i) => available[i] && candidate.spelled && candidate.value === Math.abs(token.value))
+    if (found.get(index) || token.kind === 'month' || token.inDate) continue
+    const match = translatedTokens.findIndex((candidate, i) => available[i] && candidate.spelled && candidate.kind === token.kind
+      && candidate.value === Math.abs(token.value))
     if (match < 0) continue
     available[match] = false
     status[index] = 'unchecked'

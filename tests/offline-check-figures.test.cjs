@@ -28,6 +28,18 @@ test('numeric dates carry their month', () => {
   assert.deepEqual(run('Рост 1,03 процента.', '1.03.2024', { sourceLanguage: 'ru', targetLanguage: 'zh' }), [['1,03 процента', false]])
 })
 
+test('exact matches are reserved across all figures before near values', () => {
+  assert.deepEqual(run('1000000000元、1000000001元', '1,000,000,001 yuan and 999,999,999 yuan').map(([, found]) => found), [false, true])
+})
+
+test('English month names need calendar context', () => {
+  assert.deepEqual(run('The Long March began in 1934.', '长征于1934年开始。', { sourceLanguage: 'en', targetLanguage: 'zh' }), [['1934', true]])
+  assert.deepEqual(run('Theresa May visited Beijing in 2018.', '特雷莎·梅于2018年访问北京。', { sourceLanguage: 'en', targetLanguage: 'zh' }), [['2018', true]])
+  assert.deepEqual(run('Exports rose in March.', '出口在3月增长。', { sourceLanguage: 'en', targetLanguage: 'zh' }), [['March', true]])
+  assert.deepEqual(run('Sales peaked in mid-March and from June to August.', '销售在3月中旬及6月至8月达到高峰。', { sourceLanguage: 'en', targetLanguage: 'zh' }).map(([, found]) => found), [true, true, true])
+  assert.deepEqual(run('On 5 March, prices fell.', '3月5日，价格下跌。', { sourceLanguage: 'en', targetLanguage: 'zh' }).map(([, found]) => found), [true, true])
+})
+
 test('exact values are matched before near values', () => {
   assert.deepEqual(run('1000000000 1000000001 1000000002', '1000000001 1000000002 1000000000').map(([, found]) => found), [true, true, true])
 })

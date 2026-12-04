@@ -38,12 +38,21 @@ const SEPARATOR_PATTERN = new RegExp(`[${SPACE_SEPARATORS},]`, 'gu')
 const RANGE_JOINER = /^\s*(?:–|—|-|~|～|to|до|至|到)\s*$/iu
 /**
  * Calendar months are figures of their own kind, so "2024年3月" agrees with "March 2024" and
- * "в марте 2024 года", but "3个项目" is not satisfied by "March". English names must be capitalised;
- * "May" also counts unless it opens a sentence ("May I ..."), or when a digit or range dash follows it.
+ * "в марте 2024 года", but "3个项目" is not satisfied by "March". English month names are capitalised words
+ * that also appear as names ("Theresa May", "the Long March"), so they count only in calendar context: a digit
+ * next to them ("March 2024", "5 March"), a calendar word right before them ("in", "since", "from … to",
+ * "mid-", "early"), or a month range ("May–June 2024").
  * Russian month names are lowercase in running text, which keeps the name "Марта" out.
  */
 const ENGLISH_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const ENGLISH_MONTH_PATTERN = /\b(?:January|February|March|April|June|July|August|September|October|November|December)\b|(?<!(?:^|[.!?])["”’)]?\s*)\bMay\b|\bMay\b(?=\s*(?:\d|[–—-]))/gu
+const ENGLISH_MONTH_NAMES = ENGLISH_MONTHS.join('|')
+const ENGLISH_MONTH_PATTERN = new RegExp(`\\b(?:${ENGLISH_MONTH_NAMES})\\b`, 'gu')
+const ENGLISH_CALENDAR_AFTER = new RegExp(`^(?:\\s*,?\\s*\\d|\\s*[–—-]\\s*(?:${ENGLISH_MONTH_NAMES})\\b)`, 'u')
+const ENGLISH_CALENDAR_BEFORE = new RegExp(`(?:\\d[\\s,]*|\\b(?:in|on|since|by|until|till|from|through|throughout|during|before|after|early|late|last|next|this|of|to|and|or|between|end|beginning|start|mid)\\s+|mid-|(?:${ENGLISH_MONTH_NAMES})\\s*[–—-]\\s*)$`, 'u')
+
+function isEnglishCalendarMonth(text: string, start: number, end: number): boolean {
+  return ENGLISH_CALENDAR_AFTER.test(text.slice(end, end + 24)) || ENGLISH_CALENDAR_BEFORE.test(text.slice(Math.max(0, start - 24), start))
+}
 const RUSSIAN_MONTH_STEMS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
 const RUSSIAN_MONTH_PATTERN = /(?<![а-яёА-ЯЁ])(?:(?:январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:ь|я|е|ю|ём|ем)|(?:март|август)(?:а|е|у|ом)?|ма(?:й|я|е|ю|ем))(?![а-яё])/gu
 
@@ -80,7 +89,9 @@ function numericDateTokens(text: string): { tokens: NumberToken[]; masked: strin
 
 function monthTokens(text: string, language: LanguageCode): NumberToken[] {
   if (language === 'en') {
-    return [...text.matchAll(ENGLISH_MONTH_PATTERN)].map((match) => ({ source: match[0], value: ENGLISH_MONTHS.indexOf(match[0]) + 1, kind: 'month' as const, start: match.index ?? 0 }))
+    return [...text.matchAll(ENGLISH_MONTH_PATTERN)]
+      .filter((match) => isEnglishCalendarMonth(text, match.index ?? 0, (match.index ?? 0) + match[0].length))
+      .map((match) => ({ source: match[0], value: ENGLISH_MONTHS.indexOf(match[0]) + 1, kind: 'month' as const, start: match.index ?? 0 }))
   }
   if (language === 'ru') {
     return [...text.matchAll(RUSSIAN_MONTH_PATTERN)].map((match) => {
@@ -158,12 +169,10 @@ function length(text: string, language: LanguageCode): number {
 function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken[]): OfflineCheckResult['numbers'] {
   const available = translatedTokens.map(() => true)
   const found = sourceTokens.map(() => false)
-  const claim = (index: number, accepts: (candidate: NumberToken) => boolean) => {
+  const claim = (index: number, accepts: (candidate: NumberToken) => boolean, exact: boolean) => {
     const value = sourceTokens[index].value
-    const usable = (candidate: NumberToken, i: number) => available[i] && accepts(candidate)
-    // Exact values first, so a tolerance match cannot take the figure another source number needs.
-    let match = translatedTokens.findIndex((candidate, i) => usable(candidate, i) && candidate.value === value)
-    if (match < 0) match = translatedTokens.findIndex((candidate, i) => usable(candidate, i) && sameNumber(candidate.value, value))
+    const match = translatedTokens.findIndex((candidate, i) => available[i] && accepts(candidate)
+      && (exact ? candidate.value === value : sameNumber(candidate.value, value)))
     if (match < 0) return
     available[match] = false
     found[index] = true
@@ -183,8 +192,11 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
     { source: isDateComponent, accepts: (candidate) => candidate.kind === 'month' },
     { source: (token) => token.kind === 'quantity', accepts: (candidate) => candidate.kind === 'percent' },
   ]
-  for (const pass of passes) {
-    for (const index of firstIndexByKey.values()) if (!found[index] && pass.source(sourceTokens[index])) claim(index, pass.accepts)
+  // Every exact match is reserved before any near-value match, so the result does not depend on token order.
+  for (const exact of [true, false]) {
+    for (const pass of passes) {
+      for (const index of firstIndexByKey.values()) if (!found[index] && pass.source(sourceTokens[index])) claim(index, pass.accepts, exact)
+    }
   }
   return sourceTokens.map((token, index) => ({
     source: token.source, value: token.value, percent: token.kind === 'percent', found: found[firstIndexByKey.get(figureKey(token)) ?? index],

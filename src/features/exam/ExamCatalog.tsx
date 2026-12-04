@@ -1,4 +1,4 @@
-import { isSupportedCatti3Profile } from '../../data/exam-profiles'
+import { DEFAULT_EXAM_PROFILES, isSupportedCatti3Profile } from '../../data/exam-profiles'
 import { t } from '../../i18n'
 import { useState } from 'react'
 import type { ActiveExamRun, ExamProfile, LanguageCode } from '../../domain/types'
@@ -9,6 +9,7 @@ import {
   MATERIALS_POLICY_NOTICE,
   PRACTICE_ESTIMATE_DISCLAIMER,
   PROVISIONAL_DRAFT_LABEL,
+  resolveRunProfile,
 } from '../../domain/exam'
 import { useRecoveryCountdown } from './use-recovery-countdown'
 import { confirmAndDiscardExamRun } from './exam-discard-confirmation'
@@ -35,9 +36,9 @@ export function ExamCatalog({
   const [selectedLanguage, setSelectedLanguage] = useState<'all' | LanguageCode>('all')
   const activeRemainingSeconds = useRecoveryCountdown(activeRun)
 
-  const activeRunProfile = activeRun
-    ? profiles.find((p) => p.id === activeRun.profileId)
-    : undefined
+  const activeRunProfile = activeRun ? resolveRunProfile(activeRun, [...profiles, ...DEFAULT_EXAM_PROFILES]) : undefined
+  // A run saved before profile snapshots existed cannot be resumed once its exam version is replaced or retired.
+  const canResumeActiveRun = Boolean(activeRunProfile)
 
   const filteredProfiles = profiles.filter((profile) => {
     if (!isSupportedCatti3Profile(profile)) return false
@@ -71,7 +72,7 @@ export function ExamCatalog({
             <button
               className="button button--primary"
               type="button"
-              disabled={!examEditingAvailable}
+              disabled={!examEditingAvailable || !canResumeActiveRun}
               onClick={() => onResumeRun(activeRun)}
             >{t("Resume Exam (")}{formatSeconds(activeRemainingSeconds ?? activeRun.overallRemainingSeconds)}) →
             </button>
@@ -81,6 +82,7 @@ export function ExamCatalog({
               onClick={() => void confirmAndDiscardExamRun(activeRun.id, onDiscardRun)}
             >{t("Discard Draft")}</button>
           </div>
+          {!canResumeActiveRun && <SavedAnswersReadOnly run={activeRun} />}
         </section>
       )}
 
@@ -271,4 +273,19 @@ export function ExamCatalog({
       </div>
     </div>
   )
+}
+
+/** Read-only view of a saved attempt that can no longer be resumed, so the learner can copy their answers first. */
+function SavedAnswersReadOnly({ run }: { run: ActiveExamRun }) {
+  const answers = Object.entries(run.answers).flatMap(([sectionId, passages]) =>
+    Object.entries(passages ?? {}).filter(([, text]) => typeof text === 'string' && text.trim()).map(([passageId, text]) => ({ sectionId, passageId, text })))
+  return <div className="saved-answers" style={{ marginTop: '1rem' }}>
+    <p role="status">{t("This attempt was started with an exam version that is no longer installed, so it cannot be resumed. Copy your saved answers before discarding it.")}</p>
+    {answers.length === 0 ? <p>{t("No answers were saved in this attempt.")}</p> : answers.map(answer => (
+      <label key={`${answer.sectionId}/${answer.passageId}`} style={{ display: 'block', marginTop: '0.75rem' }}>
+        <span className="eyebrow">{answer.passageId}</span>
+        <textarea readOnly value={answer.text} rows={6} style={{ width: '100%' }} />
+      </label>
+    ))}
+  </div>
 }

@@ -23,6 +23,8 @@ export type LearningCard = {
   learnerQuote?: string
   createdAt: string
   review: ReviewState
+  /** Incremented on every saved change, so a tab cannot overwrite a newer edit from another tab. Older cards lack it (0). */
+  revision?: number
 }
 
 export function newReviewState(now = new Date()): ReviewState {

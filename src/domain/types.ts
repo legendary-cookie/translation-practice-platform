@@ -345,6 +345,15 @@ export type ActiveExamRun = {
   status: 'in-progress' | 'completed' | 'abandoned'
   startedAt: string
   lastSavedAt: string
+  /**
+   * When the remaining-time fields were last brought up to date. Only the clock moves it; answer edits and saves
+   * change lastSavedAt but not this, so a save cannot give back the time since the last tick. Older runs lack it.
+   */
+  clockAnchorAt?: string
+  /** overallRemainingSeconds at clockAnchorAt. If the counters no longer match it, an older app version changed them and the anchor is ignored. */
+  clockAnchorRemainingSeconds?: number
+  /** The profile the run was started with, so an app update that changes or retires the profile cannot strand it. */
+  profileSnapshot?: ExamProfile
   currentSectionIndex: number
   overallRemainingSeconds: number
   sectionRemainingSeconds: Record<string, number>

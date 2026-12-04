@@ -51,9 +51,12 @@ export function createActiveExamRun(profile: ExamProfile): ActiveExamRun {
     id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     profileId: profile.id,
     profileVersion: profile.version,
+    profileSnapshot: snapshotExamProfile(profile),
     status: 'in-progress',
     startedAt: now,
     lastSavedAt: now,
+    clockAnchorAt: now,
+    clockAnchorRemainingSeconds: Math.max(0, Math.round(profile.totalDurationMinutes * 60)),
     currentSectionIndex: 0,
     overallRemainingSeconds: Math.max(0, Math.round(profile.totalDurationMinutes * 60)),
     sectionRemainingSeconds,
@@ -66,6 +69,8 @@ export function decrementTimers(
   run: ActiveExamRun,
   profile: ExamProfile,
   elapsedSeconds: number,
+  /** The wall-clock time the decremented values are accurate for. */
+  anchorMs = Date.now(),
 ): { run: ActiveExamRun; sectionExpired: boolean; overallExpired: boolean } {
   const safeElapsed = Math.max(0, Math.round(elapsedSeconds))
   const overallRemainingSeconds = Math.max(0, run.overallRemainingSeconds - safeElapsed)
@@ -92,6 +97,8 @@ export function decrementTimers(
     overallRemainingSeconds,
     sectionRemainingSeconds: nextSectionRemainingSeconds,
     lastSavedAt: new Date().toISOString(),
+    clockAnchorAt: new Date(anchorMs).toISOString(),
+    clockAnchorRemainingSeconds: overallRemainingSeconds,
     revision: safeElapsed > 0 ? Math.max(0, run.revision ?? 0) + 1 : run.revision,
   }
 
@@ -132,9 +139,12 @@ export function advanceSectionAndForfeitTime(run: ActiveExamRun, profile: ExamPr
     return run
   }
   const unusedSeconds = Math.max(0, run.sectionRemainingSeconds[currentSection.id] ?? 0)
+  const overallRemainingSeconds = Math.max(0, run.overallRemainingSeconds - unusedSeconds)
   const forfeitedRun: ActiveExamRun = {
     ...run,
-    overallRemainingSeconds: Math.max(0, run.overallRemainingSeconds - unusedSeconds),
+    overallRemainingSeconds,
+    // Forfeiting is not elapsed time: keep a valid clock anchor valid for the new remaining time.
+    ...(run.clockAnchorRemainingSeconds === run.overallRemainingSeconds ? { clockAnchorRemainingSeconds: overallRemainingSeconds } : {}),
     sectionRemainingSeconds: {
       ...run.sectionRemainingSeconds,
       [currentSection.id]: 0,
@@ -203,6 +213,57 @@ export function isValidActiveRun(value: unknown): value is ActiveExamRun {
     typeof candidate.answers === 'object' &&
     candidate.answers !== null
   )
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string'
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/** Checks the fields the exam runner, catalog and evaluator read, so a damaged snapshot falls back instead of crashing. */
+function isUsableProfileSnapshot(run: ActiveExamRun, snapshot: unknown): snapshot is ExamProfile {
+  if (!isObject(snapshot)) return false
+  const aids = snapshot.allowedAids
+  const sections = snapshot.sections
+  return snapshot.id === run.profileId && snapshot.version === run.profileVersion
+    && isText(snapshot.title) && isText(snapshot.rubricVersion) && isText(snapshot.sourceLanguage) && isText(snapshot.targetLanguage)
+    && isCount(snapshot.totalDurationMinutes) && isCount(snapshot.maxTotalPoints) && isCount(snapshot.passBenchmarkPoints)
+    && isObject(aids) && typeof aids.paperDictionaryAllowed === 'boolean' && isText(aids.notes)
+    && Array.isArray(sections) && sections.length > 0 && sections.every(section => isObject(section)
+      && isText(section.id) && isText(section.title) && isText(section.direction) && isCount(section.timeLimitMinutes) && isCount(section.maxPoints)
+      && Array.isArray(section.passages) && section.passages.length > 0 && section.passages.every(passage => isObject(passage)
+        && isText(passage.id) && isText(passage.title) && isText(passage.sourceText) && isText(passage.targetLanguage)))
+}
+
+/**
+ * The profile a saved run can be resumed with: the snapshot it was started with, or for runs saved before snapshots
+ * existed, the installed profile if its version still matches. Undefined means the run cannot be resumed safely.
+ */
+export function resolveRunProfile(run: ActiveExamRun, installed: readonly ExamProfile[]): ExamProfile | undefined {
+  if (isUsableProfileSnapshot(run, run.profileSnapshot)) return run.profileSnapshot
+  return installed.find(profile => profile.id === run.profileId && profile.version === run.profileVersion)
+}
+
+/**
+ * When a run's remaining-time fields were last accurate. Runs saved before clockAnchorAt existed, and runs whose
+ * counters an older app version changed without moving the anchor, use lastSavedAt as before.
+ */
+export function examClockAnchorMs(run: ActiveExamRun): number {
+  const anchor = Date.parse(run.clockAnchorAt ?? '')
+  return Number.isFinite(anchor) && run.clockAnchorRemainingSeconds === run.overallRemainingSeconds ? anchor : Date.parse(run.lastSavedAt)
+}
+
+/** Records the run's current clock anchor explicitly, so later saves that move lastSavedAt cannot move it. */
+export function withExplicitClockAnchor(run: ActiveExamRun, fallbackMs = Date.now()): ActiveExamRun {
+  const anchorMs = examClockAnchorMs(run)
+  const at = Number.isFinite(anchorMs) ? anchorMs : fallbackMs
+  if (run.clockAnchorAt === new Date(at).toISOString() && run.clockAnchorRemainingSeconds === run.overallRemainingSeconds) return run
+  return { ...run, clockAnchorAt: new Date(at).toISOString(), clockAnchorRemainingSeconds: run.overallRemainingSeconds }
+}
+
+/** Ends a paused submission. The clock was stopped while paused, so it restarts from now; no paused time is charged. */
+export function resumeClockAfterPause(run: ActiveExamRun, nowMs = Date.now()): ActiveExamRun {
+  const now = new Date(nowMs).toISOString()
+  return { ...run, evaluationPausedAt: undefined, lastSavedAt: now, clockAnchorAt: now, clockAnchorRemainingSeconds: run.overallRemainingSeconds }
 }
 
 export function getElapsedTimerTick(anchorMs: number, nowMs: number): { elapsedSeconds: number; nextAnchorMs: number } {

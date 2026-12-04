@@ -8,6 +8,9 @@
   - The always-passing "closeness" check is removed. Rough similarity is still shown, labelled as not a grade.
 - The overall AI practice estimate now weights meaning transfer (accuracy 40%, terminology 20%, grammar 15%, fluency 15%, task and style 10%) and is at most 25 points above accuracy. A translation with accuracy 0 and four perfect scores now gets 25 instead of 80. Home, Progress and feedback pages recompute saved written sessions from their dimension scores, so old and new sessions compare on one scale. Mock exam totals saved earlier keep the old formula.
 - Home shows an offline-only mock exam as "Offline check" instead of "0 / N".
+- Mock exam clock: saving answers between clock ticks no longer gives back time after a reload. The run records when its remaining time was last accurate, and only the clock moves that.
+- A mock exam in progress keeps a copy of the exam it was started with, so an app update that changes or retires that exam no longer blocks resuming it. Attempts saved by earlier versions that can no longer be resumed now show their saved answers read-only, so they can be copied before discarding.
+- Review cards: an edit, grade or mastered toggle made in one tab can no longer overwrite a newer change from another tab, or recreate a card deleted there. The app shows the latest version and asks you to repeat the change. Other open tabs refresh when cards change, and cards that fall due while the page is open now appear within 30 seconds.
 - Remove unused code.
 
 ## 0.2.1 — 2026-12-04 (QA)

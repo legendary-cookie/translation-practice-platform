@@ -619,6 +619,7 @@ export const zhCN: Record<string, string> = {
   "Cloud model name": "云端模型名称",
   "translation-evaluator": "translation-evaluator",
   "Session-only API key": "仅当前会话使用的 API 密钥",
+  "This key was entered for a different endpoint and will not be sent. Enter the key again for this endpoint.": "此密钥是为其他服务地址输入的，不会被发送。请为当前服务地址重新输入密钥。",
   "Entered only when you choose cloud evaluation": "仅在您选择云端评估时输入",
   "The endpoint and model preference are stored locally. The key stays in memory for this tab and is never written to IndexedDB or exported.": "服务地址和模型偏好保存在本地。密钥仅保留在当前标签页内存中，不会写入 IndexedDB 或导出文件。",
   "I verified this endpoint accepts audio input": "我已核实此服务支持音频输入",

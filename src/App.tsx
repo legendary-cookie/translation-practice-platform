@@ -25,6 +25,7 @@ import { rebasePendingInterpretingSaves } from './features/interpreting/pending-
 import { SessionHistoryNotice } from './features/progress/SessionHistoryNotice'
 import { ProgressPage } from './features/progress/ProgressPage'
 import { SettingsPage } from './features/settings/SettingsPage'
+import { cloudKeyMatchesEndpoint, type CloudSettingsDraft } from './features/settings/CloudSettingsForm'
 import { createLocalModelStatusSettingsUpdate, isLocalProgressGenerationCurrent } from './features/settings/local-model-progress-guard'
 import { mergeRecentSessions, persistWrittenPracticeSession, readHistoryRecords, type SessionHistoryStatus } from './features/practice/session-history'
 import { createSettingsHydrationAttempt, failInvalidatedSettingsHydration, runAfterSettingsHydrated, type SettingsHydrationAttempt } from './features/settings/settings-hydration'
@@ -244,7 +245,7 @@ export default function App() {
   const currentPageRef = useRef<Page>(currentPage)
   currentPageRef.current = currentPage
   const [settings, setSettings] = useState<StoredSettings>(DEFAULT_SETTINGS)
-  const [cloudDraft, setCloudDraft] = useState({ baseUrl: '', model: '', apiKey: '', supportsAudio: false })
+  const [cloudDraft, setCloudDraft] = useState<CloudSettingsDraft>({ baseUrl: '', model: '', apiKey: '', supportsAudio: false })
   const [databaseNotice, setDatabaseNotice] = useState<string | undefined>()
   const [remoteDataNotice, setRemoteDataNotice] = useState<string | undefined>()
   const [settingsHydrationStatus, setSettingsHydrationStatus] = useState<SessionHistoryStatus>('loading')
@@ -583,7 +584,7 @@ export default function App() {
   }, [])
 
   const cloudProvider = useMemo(() => {
-    if (!cloudDraft.baseUrl.trim() || !cloudDraft.model.trim() || !cloudDraft.apiKey.trim()) {
+    if (!cloudDraft.baseUrl.trim() || !cloudDraft.model.trim() || !cloudKeyMatchesEndpoint(cloudDraft)) {
       return undefined
     }
     try {

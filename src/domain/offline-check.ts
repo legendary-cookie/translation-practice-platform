@@ -19,12 +19,33 @@ export type OfflineCheckResult = {
 }
 
 /** Digits and explicit units only: this deliberately does not infer written-out numbers. */
-const INTEGER = String.raw`\d+(?:[ ,   ]\d{3}(?!\d))*`
 const FRACTION = String.raw`(?:[.,]\d+)?`
 const UNIT = String.raw`万亿|万|亿|trillion\b|billion\b|million\b|thousand\b|триллион[а-яё]*|миллиард[а-яё]*|миллион[а-яё]*|тысяч[а-яё]*|трлн\.?|млрд\.?|млн\.?|тыс\.?|%|％|per\s*cent\b|percent\b|процент[а-яё]*`
-const NUMBER_PATTERN = new RegExp(`(${INTEGER})(${FRACTION})(?:\\s*(?:多|余)?\\s*(${UNIT}))?`, 'giu')
+/** Space, no-break space, thin space and narrow no-break space all group thousands. */
+const SPACE_SEPARATORS = ' \u00a0\u2009\u202f'
+function numberPattern(thousandsSeparators: string) {
+  const integer = String.raw`\d+(?:[${thousandsSeparators}]\d{3}(?!\d))*`
+  return new RegExp(`(${integer})(${FRACTION})(?:\\s*(?:多|余)?\\s*(${UNIT}))?`, 'giu')
+}
+/** Russian writes 1,5 for one and a half and groups thousands with spaces, so a comma never separates thousands there. */
+const NUMBER_PATTERNS: Record<LanguageCode, RegExp> = {
+  zh: numberPattern(`${SPACE_SEPARATORS},`),
+  en: numberPattern(`${SPACE_SEPARATORS},`),
+  ru: numberPattern(SPACE_SEPARATORS),
+}
+const SEPARATOR_PATTERN = new RegExp(`[${SPACE_SEPARATORS},]`, 'gu')
 /** Text allowed between the two ends of a range such as "25–30 млн" or "70 to 80 percent". */
 const RANGE_JOINER = /^\s*(?:–|—|-|~|～|to|до|至|到)\s*$/iu
+/**
+ * Calendar months are figures of their own kind, so "2024年3月" agrees with "March 2024" and
+ * "в марте 2024 года", but "3个项目" is not satisfied by "March". English names must be capitalised;
+ * "May" also counts unless it opens a sentence ("May I ..."), or when a digit or range dash follows it.
+ * Russian month names are lowercase in running text, which keeps the name "Марта" out.
+ */
+const ENGLISH_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const ENGLISH_MONTH_PATTERN = /\b(?:January|February|March|April|June|July|August|September|October|November|December)\b|(?<!(?:^|[.!?])["”’)]?\s*)\bMay\b|\bMay\b(?=\s*(?:\d|[–—-]))/gu
+const RUSSIAN_MONTH_STEMS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр']
+const RUSSIAN_MONTH_PATTERN = /(?<![а-яёА-ЯЁ])(?:(?:январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)(?:ь|я|е|ю|ём|ем)|(?:март|август)(?:а|е|у|ом)?|ма(?:й|я|е|ю|ем))(?![а-яё])/gu
 
 function unitScale(unit: string): number {
   if (/万亿|trillion|трлн|триллион/u.test(unit)) return 1e12
@@ -36,13 +57,30 @@ function unitScale(unit: string): number {
   return 1
 }
 
-function numericTokens(text: string) {
+type FigureKind = 'quantity' | 'percent' | 'month'
+type NumberToken = { source: string; value: number; kind: FigureKind; start: number }
+
+function monthTokens(text: string, language: LanguageCode): NumberToken[] {
+  if (language === 'en') {
+    return [...text.matchAll(ENGLISH_MONTH_PATTERN)].map((match) => ({ source: match[0], value: ENGLISH_MONTHS.indexOf(match[0]) + 1, kind: 'month' as const, start: match.index ?? 0 }))
+  }
+  if (language === 'ru') {
+    return [...text.matchAll(RUSSIAN_MONTH_PATTERN)].map((match) => {
+      const name = match[0]
+      const value = /^ма(?:й|я|е|ю|ем)$/u.test(name) ? 5 : RUSSIAN_MONTH_STEMS.findIndex((stem, index) => index !== 4 && name.startsWith(stem)) + 1
+      return { source: name, value, kind: 'month' as const, start: match.index ?? 0 }
+    })
+  }
+  return []
+}
+
+function numericTokens(text: string, language: LanguageCode): NumberToken[] {
   const normalized = text.normalize('NFKC')
-  const raw = [...normalized.matchAll(NUMBER_PATTERN)].map((match) => ({
+  const raw = [...normalized.matchAll(NUMBER_PATTERNS[language])].map((match) => ({
     source: match[0].trim(),
     start: match.index ?? 0,
     end: (match.index ?? 0) + match[0].length,
-    base: Number(`${match[1].replace(/[ ,   ]/gu, '')}${match[2] ? `.${match[2].slice(1)}` : ''}`),
+    base: Number(`${match[1].replace(SEPARATOR_PATTERN, '')}${match[2] ? `.${match[2].slice(1)}` : ''}`),
     unit: (match[3] ?? '').toLowerCase(),
   }))
   // A bare number that opens a range inherits the unit written after the range's second number.
@@ -50,11 +88,19 @@ function numericTokens(text: string) {
     const next = raw[i + 1]
     if (!raw[i].unit && next.unit && RANGE_JOINER.test(normalized.slice(raw[i].end, next.start))) raw[i].unit = next.unit
   }
-  return raw.map((token) => ({
-    source: token.source,
-    value: token.base * unitScale(token.unit),
-    percent: /%|％|cent|процент/u.test(token.unit),
-  }))
+  const figures = raw.map((token): NumberToken => {
+    const isPercent = /%|％|cent|процент/u.test(token.unit)
+    // "3月" is March; "3个月" (three months) stays a quantity.
+    const isChineseMonth = language === 'zh' && !token.unit && Number.isInteger(token.base) && token.base >= 1 && token.base <= 12
+      && /^\s*月/u.test(normalized.slice(token.end))
+    return {
+      source: token.source,
+      value: token.base * unitScale(token.unit),
+      kind: isPercent ? 'percent' : isChineseMonth ? 'month' : 'quantity',
+      start: token.start,
+    }
+  })
+  return [...figures, ...monthTokens(normalized, language)].sort((a, b) => a.start - b.start)
 }
 
 function sameNumber(a: number, b: number): boolean {
@@ -84,6 +130,39 @@ export function roughSimilarity(answer: string, reference: string): number {
 function length(text: string, language: LanguageCode): number {
   return language === 'zh' ? (text.match(/\p{Script=Han}/gu) ?? []).length : (text.match(/[\p{L}\p{N}]+(?:['’’-][\p{L}\p{N}]+)*/gu) ?? []).length
 }
+/**
+ * Each figure in the translation accounts for one *distinct* source figure, so "15" and "15%" cannot both be
+ * satisfied by one "15%", and "有3个项目" is not satisfied by "March". Percentages and months only match their
+ * own kind; a bare source number may be rendered as a percentage, but prefers a plain number. A figure the
+ * source simply repeats ("出口增长15%，进口增长15%" → "both grew by 15%") is satisfied by one occurrence.
+ */
+function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken[]): OfflineCheckResult['numbers'] {
+  const available = translatedTokens.map(() => true)
+  const found = sourceTokens.map(() => false)
+  const claim = (index: number, accepts: (candidate: NumberToken) => boolean) => {
+    const value = sourceTokens[index].value
+    const usable = (candidate: NumberToken, i: number) => available[i] && accepts(candidate)
+    // Exact values first, so a tolerance match cannot take the figure another source number needs.
+    let match = translatedTokens.findIndex((candidate, i) => usable(candidate, i) && candidate.value === value)
+    if (match < 0) match = translatedTokens.findIndex((candidate, i) => usable(candidate, i) && sameNumber(candidate.value, value))
+    if (match < 0) return
+    available[match] = false
+    found[index] = true
+  }
+  const ofKind = (kind: FigureKind) => (candidate: NumberToken) => candidate.kind === kind
+  for (const pass of [
+    { source: 'percent', accepts: ofKind('percent') },
+    { source: 'month', accepts: ofKind('month') },
+    { source: 'quantity', accepts: ofKind('quantity') },
+    { source: 'quantity', accepts: ofKind('percent') },
+  ] as const) {
+    sourceTokens.forEach((token, index) => { if (token.kind === pass.source && !found[index]) claim(index, pass.accepts) })
+  }
+  const repeatsFound = sourceTokens.map((token, index) => found[index]
+    || sourceTokens.some((other, j) => found[j] && other.kind === token.kind && other.value === token.value))
+  return sourceTokens.map(({ source, value, kind }, index) => ({ source, value, percent: kind === 'percent', found: repeatsFound[index] }))
+}
+
 export function checkTranslation(input: OfflineCheckInput): OfflineCheckResult {
   const { translation, paragraphs, targetLanguage } = input
   const trimmed = translation.trim(), empty = !trimmed
@@ -91,10 +170,10 @@ export function checkTranslation(input: OfflineCheckInput): OfflineCheckResult {
     ? trimmed.split(/\r?\n\s*\r?\n/u).map(s => s.trim()).filter(Boolean)
     : trimmed.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
   const referenceText = paragraphs.map(p => p.reference).join('\n\n')
-  const translatedNumbers = numericTokens(translation)
-  const numbers = numericTokens(paragraphs.map(p => p.source).join('\n\n')).map(token => ({ ...token,
-    found: !empty && translatedNumbers.some(n => (token.percent ? n.percent : true) && sameNumber(n.value, token.value)),
-  }))
+  const numbers = matchFigures(
+    numericTokens(paragraphs.map(p => p.source).join('\n\n'), input.sourceLanguage),
+    empty ? [] : numericTokens(translation, targetLanguage),
+  )
   const lower = translation.toLowerCase()
   const keyTerms = input.keyTerms.map(term => ({ ...term, found: !empty && term.accepted.some(s => s.trim() && lower.includes(s.toLowerCase())) }))
   const actual = length(translation, targetLanguage), reference = length(referenceText, targetLanguage)

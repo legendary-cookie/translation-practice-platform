@@ -73,3 +73,22 @@ test('a legacy run gets an explicit anchor before later saves move lastSavedAt',
   assert.equal(examClockAnchorMs(typedLater), T0)
   assert.equal(reconcilePersistedRun(typedLater, profile, T0 + 60_000).overallRemainingSeconds, 3000 - 60)
 })
+
+test('anchoring a legacy run on resume is saved as a new revision', () => {
+  const { clockAnchorAt, clockAnchorRemainingSeconds, ...legacy } = { ...runAt(T0, T0), revision: 5 }
+  const resumed = reconcilePersistedRun(legacy, profile, T0 + 400)
+  assert.equal(resumed.overallRemainingSeconds, 3000)
+  assert.equal(resumed.revision, 6)
+  const current = { ...runAt(T0, T0), revision: 5 }
+  assert.equal(reconcilePersistedRun(current, profile, T0 + 400), current)
+})
+
+test('forfeiting the rest of a section keeps the clock anchor valid', () => {
+  const { advanceSectionAndForfeitTime } = require('../src/domain/exam.ts')
+  const sectionId = profile.sections[0].id
+  const run = { ...runAt(T0, T0, 3000), sectionRemainingSeconds: { ...createActiveExamRun(profile).sectionRemainingSeconds, [sectionId]: 1200 } }
+  const advanced = advanceSectionAndForfeitTime(run, profile)
+  assert.equal(advanced.overallRemainingSeconds, 1800)
+  assert.equal(examClockAnchorMs(advanced), T0)
+  assert.equal(reconcilePersistedRun(advanced, profile, T0 + 30_000).overallRemainingSeconds, 1800 - 30)
+})

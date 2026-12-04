@@ -139,9 +139,12 @@ export function advanceSectionAndForfeitTime(run: ActiveExamRun, profile: ExamPr
     return run
   }
   const unusedSeconds = Math.max(0, run.sectionRemainingSeconds[currentSection.id] ?? 0)
+  const overallRemainingSeconds = Math.max(0, run.overallRemainingSeconds - unusedSeconds)
   const forfeitedRun: ActiveExamRun = {
     ...run,
-    overallRemainingSeconds: Math.max(0, run.overallRemainingSeconds - unusedSeconds),
+    overallRemainingSeconds,
+    // Forfeiting is not elapsed time: keep a valid clock anchor valid for the new remaining time.
+    ...(run.clockAnchorRemainingSeconds === run.overallRemainingSeconds ? { clockAnchorRemainingSeconds: overallRemainingSeconds } : {}),
     sectionRemainingSeconds: {
       ...run.sectionRemainingSeconds,
       [currentSection.id]: 0,

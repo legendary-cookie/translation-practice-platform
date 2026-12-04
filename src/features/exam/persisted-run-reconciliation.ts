@@ -11,7 +11,8 @@ export function reconcilePersistedRun(
   const anchored = withExplicitClockAnchor(run, nowMs)
   const anchorMs = examClockAnchorMs(anchored)
   const elapsedSinceAnchor = Math.max(0, Math.floor((nowMs - anchorMs) / 1000))
-  if (elapsedSinceAnchor === 0) return anchored
+  // A changed run is a new revision: the runner's first save must not look like a conflicting same-revision write.
+  if (elapsedSinceAnchor === 0) return anchored === run ? run : { ...anchored, revision: Math.max(0, run.revision ?? 0) + 1 }
 
   const { run: updatedRun, overallExpired } = decrementTimers(anchored, profile, elapsedSinceAnchor, anchorMs + elapsedSinceAnchor * 1000)
   let nextRun = updatedRun

@@ -101,7 +101,8 @@ function readSign(text: string, start: number): SignReading {
   const sign = /(?<![\p{Script=Latin}\p{Script=Cyrillic}\p{N}_])([-\u2212+])$/u.exec(before)
   if (!sign || RANGE_LEAD.test(before.slice(0, sign.index))) return {}
   if (sign[1] === '+') return { polarity: 'positive' }
-  return { polarity: 'negative', ...(/\p{Script=Han}$/u.test(before.slice(0, sign.index)) ? { softMinus: true } : {}) }
+  // Only an ASCII hyphen-minus can be a hyphen; U+2212 is always a minus sign.
+  return { polarity: 'negative', ...(sign[1] === '-' && /\p{Script=Han}$/u.test(before.slice(0, sign.index)) ? { softMinus: true } : {}) }
 }
 
 /**
@@ -114,7 +115,7 @@ const ENGLISH_NUMBER_WORDS = new Map<string, NumberWord>([
   ...['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
     'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'].map((word, value): [string, NumberWord] => [word, { value }]),
   ...['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'].map((word, i): [string, NumberWord] => [word, { value: (i + 2) * 10 }]),
-  ['dozen', { value: 12 }], ['a', { value: 1 }], ['hundred', { value: 100, times: true }], ['thousand', { value: 1000, times: true }],
+  ['dozen', { value: 12, times: true }], ['a', { value: 1 }], ['hundred', { value: 100, times: true }], ['thousand', { value: 1000, times: true }],
 ])
 const RUSSIAN_NUMBER_WORDS = new Map<string, NumberWord>(([
   [1, 'один|одна|одно|одного|одной|одному|одним|одном'], [2, 'два|две|двух|двум|двумя'], [3, 'три|трёх|трех|трём|трем|тремя'],
@@ -131,23 +132,38 @@ for (const form of ['тысяча', 'тысячи', 'тысячу', 'тысяч'
 const wordAlternation = (words: Map<string, NumberWord>) => [...words.keys()].sort((a, b) => b.length - a.length).join('|')
 const ENGLISH_WORD_PATTERN = new RegExp(`\\b(?:${wordAlternation(ENGLISH_NUMBER_WORDS)})\\b`, 'giu')
 const RUSSIAN_WORD_PATTERN = new RegExp(`(?<![а-яё])(?:${wordAlternation(RUSSIAN_NUMBER_WORDS)})(?![а-яё])`, 'giu')
-const ENGLISH_WORD_GAP = /^(?:\s+|\s*-\s*|\s+and\s+)$/iu
+const ENGLISH_WORD_GAP = /^(?:\s+|\s*-\s*)$/u
+/** "and" joins number words only after hundred or thousand: "one hundred and five", not "two and three". */
+const ENGLISH_AND_GAP = /^\s+and\s+$/iu
 const RUSSIAN_WORD_GAP = /^\s+$/u
 const SPELLED_PERCENT_AFTER = /^\s*(?:%|per\s*cent\b|percent\b|процент)/iu
+const CHINESE_NUMERAL = '[零一二两三四五六七八九十百千]+(?:点[零一二三四五六七八九]+)?'
 /** Chinese numerals count only before a measure word, or after 百分之, so "一些" (some) or "三角洲" (delta) are not numbers. */
-const CHINESE_SPELLED_PATTERN = /(百分之)?([零一二两三四五六七八九十百千]+)(?=[个项年倍次名家种位天条座所人岁届期批台辆架艘]|(?<=百分之[零一二两三四五六七八九十百千]+))/gu
+const CHINESE_SPELLED_PATTERN = new RegExp(`(百分之)?(${CHINESE_NUMERAL})(?=[个项年倍次名家种位天条座所人岁届期批台辆架艘]|(?<=百分之${CHINESE_NUMERAL}))`, 'gu')
 const CHINESE_DIGITS: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
 const CHINESE_MULTIPLIERS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
 
-/** Reads 十五, 二十, 一百零五, 三千二百; returns undefined for anything else. */
+/** Reads 十五, 二十, 一百零五, 三千二百 and 五点五; returns undefined for anything else. */
 function parseChineseNumeral(text: string): number | undefined {
+  const [integer, fraction = ''] = text.split('点')
   let total = 0, current = 0
-  for (const char of text) {
+  for (const char of integer) {
     if (char in CHINESE_DIGITS) current = CHINESE_DIGITS[char]
     else if (char in CHINESE_MULTIPLIERS) { total += (current || 1) * CHINESE_MULTIPLIERS[char]; current = 0 }
     else return undefined
   }
-  return total + current
+  const digits = [...fraction].map((char) => CHINESE_DIGITS[char])
+  if (digits.some((digit) => digit === undefined)) return undefined
+  return Number(`${total + current}${digits.length ? `.${digits.join('')}` : ''}`)
+}
+
+/** Whether `next` continues the number that `previous` started: "twenty three", "hundred and five", "две тысячи". */
+function continuesNumber(previous: NumberWord, next: NumberWord): boolean {
+  if (next.times) return !previous.times || previous.value < next.value
+  if (previous.times) return next.value < previous.value
+  if (previous.value >= 20 && previous.value < 100 && previous.value % 10 === 0) return next.value >= 1 && next.value <= 9
+  if (previous.value >= 100 && previous.value % 100 === 0) return next.value < 100
+  return false
 }
 
 function spelledNumberTokens(text: string, language: LanguageCode): NumberToken[] {
@@ -158,26 +174,32 @@ function spelledNumberTokens(text: string, language: LanguageCode): NumberToken[
     })
   }
   const words = language === 'en' ? ENGLISH_NUMBER_WORDS : RUSSIAN_NUMBER_WORDS
-  const gap = language === 'en' ? ENGLISH_WORD_GAP : RUSSIAN_WORD_GAP
-  const matches = [...text.matchAll(language === 'en' ? ENGLISH_WORD_PATTERN : RUSSIAN_WORD_PATTERN)]
-  // Group adjacent number words into one number.
-  const groups: RegExpMatchArray[][] = []
-  for (const match of matches) {
-    const last = groups.at(-1)?.at(-1)
-    if (last && gap.test(text.slice((last.index ?? 0) + last[0].length, match.index ?? 0))) groups.at(-1)!.push(match)
-    else groups.push([match])
+  type Word = { start: number; end: number; word: NumberWord; article: boolean }
+  // Case-insensitive matching can accept look-alike letters the table does not list (U+1C83 for "с"): skip those.
+  const found = [...text.matchAll(language === 'en' ? ENGLISH_WORD_PATTERN : RUSSIAN_WORD_PATTERN)].flatMap((match): Word[] => {
+    const word = words.get(match[0].toLowerCase())
+    const start = match.index ?? 0
+    return word ? [{ start, end: start + match[0].length, word, article: match[0].toLowerCase() === 'a' }] : []
+  })
+  const groups: Word[][] = []
+  for (const current of found) {
+    const group = groups.at(-1), previous = group?.at(-1)
+    const gap = previous ? text.slice(previous.end, current.start) : ''
+    const joined = previous && continuesNumber(previous.word, current.word)
+      && (language === 'en' ? ENGLISH_WORD_GAP.test(gap) || (previous.word.times && ENGLISH_AND_GAP.test(gap)) : RUSSIAN_WORD_GAP.test(gap))
+    if (joined) group!.push(current)
+    else groups.push([current])
   }
   return groups.flatMap((group): NumberToken[] => {
-    const parts = group.map((match) => words.get(match[0].toLowerCase())!)
-    // A lone "a" is an article, not a number.
-    if (language === 'en' && group.length === 1 && group[0][0].toLowerCase() === 'a') return []
+    // "a" counts only before hundred, thousand or dozen ("a dozen" = 12); alone it is an article.
+    if (group[0].article && group.length === 1) return []
     let total = 0, current = 0
-    for (const part of parts) {
-      if (!part.times) current += part.value
-      else if (part.value === 100) current = (current || 1) * 100
-      else { total += (current || 1) * part.value; current = 0 }
+    for (const { word } of group) {
+      if (!word.times) current += word.value
+      else if (word.value < 1000) current = (current || 1) * word.value
+      else { total += (current || 1) * word.value; current = 0 }
     }
-    const start = group[0].index ?? 0, end = (group.at(-1)!.index ?? 0) + group.at(-1)![0].length
+    const start = group[0].start, end = group.at(-1)!.end
     return [{ source: text.slice(start, end), value: total + current, kind: SPELLED_PERCENT_AFTER.test(text.slice(end)) ? 'percent' : 'quantity', start, spelled: true }]
   })
 }
@@ -230,8 +252,8 @@ function joinCompoundFigures(raw: RawFigure[], text: string, language: LanguageC
     const gap = text.slice(head.end, tail.start)
     const joinable = headScale > 1 && tailScale < headScale && Math.abs(tail.value) < headScale
       && !isPercentUnit(head.unit) && !isPercentUnit(tail.unit)
-      // Parts sit on one line: a line break separates two figures ("1 million\n\n200 thousand in profit").
-      && (language === 'zh' ? gap === '' && (tail.unit !== '' || tail.base >= 10) : /^[    \t]+$/u.test(gap) && tailScale > 1)
+      // Parts are separated by spaces only: a tab or line break separates two figures ("1 million\n\n200 thousand in profit").
+      && (language === 'zh' ? gap === '' && (tail.unit !== '' || tail.base >= 10) : /^[    ]+$/u.test(gap) && tailScale > 1)
       // A year or day after the last part is a date of its own; 日元 (yen) is not.
       && !(language === 'zh' && /^\s*(?:[年月号]|日(?!元))/u.test(text.slice(tail.end)))
     if (!joinable) { i++; continue }
@@ -322,13 +344,13 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
   const available = translatedTokens.map(() => true)
   const status: FigureStatus[] = sourceTokens.map(() => 'missing')
   const reasons: ('sign' | 'words' | undefined)[] = sourceTokens.map(() => undefined)
-  // A minus after a Chinese character may be a hyphen ("歼-20" = "J-20"), so it also agrees with a hyphenated figure.
-  const sameSign = (a: NumberToken, b: NumberToken) => a.polarity === b.polarity
-    || (a.softMinus === true && b.hyphen === true) || (b.softMinus === true && a.hyphen === true)
-  type SignRule = 'same' | 'unwritten'
-  const signsFit = (rule: SignRule, a: NumberToken, b: NumberToken) => rule === 'same'
-    ? sameSign(a, b)
-    : !sameSign(a, b) && !(a.polarity && b.polarity)
+  // A minus after a Chinese character may be a hyphen ("歼-20" = "J-20"), so it also agrees with a hyphenated figure,
+  // but only after every figure with the very same sign has been matched.
+  const hyphenPair = (a: NumberToken, b: NumberToken) => (a.softMinus === true && b.hyphen === true) || (b.softMinus === true && a.hyphen === true)
+  type SignRule = 'same' | 'hyphen' | 'unwritten'
+  const signsFit = (rule: SignRule, a: NumberToken, b: NumberToken) => rule === 'same' ? a.polarity === b.polarity
+    : rule === 'hyphen' ? hyphenPair(a, b)
+      : a.polarity !== b.polarity && !hyphenPair(a, b) && !(a.polarity && b.polarity)
   let rule: SignRule = 'same'
   const claim = (index: number, accepts: (candidate: NumberToken) => boolean, exact: boolean) => {
     const token = sourceTokens[index], magnitude = Math.abs(token.value)
@@ -336,13 +358,13 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
       && (exact ? Math.abs(candidate.value) === magnitude : sameNumber(Math.abs(candidate.value), magnitude)))
     if (match < 0) return
     available[match] = false
-    status[index] = rule === 'same' ? 'found' : 'unchecked'
+    status[index] = rule === 'unwritten' ? 'unchecked' : 'found'
     if (rule === 'unwritten') reasons[index] = 'sign'
   }
   const found = { get: (index: number) => status[index] !== 'missing' }
   // Only the first occurrence of each distinct figure claims a translated figure; repeats inherit its result,
   // so a repeated "1000000000" cannot take the figure a different source number needs.
-  const figureKey = (token: NumberToken) => `${token.kind}:${token.value}`
+  const figureKey = (token: NumberToken) => `${token.kind}:${token.value}:${token.polarity ?? ''}`
   const firstIndexByKey = new Map<string, number>()
   sourceTokens.forEach((token, index) => { if (!firstIndexByKey.has(figureKey(token))) firstIndexByKey.set(figureKey(token), index) })
   const isDateComponent = (token: NumberToken) => token.kind === 'quantity' && token.inDate === true
@@ -357,7 +379,7 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
   ]
   // Every exact match is reserved before any near-value match, so the result does not depend on token order;
   // figures whose signs agree are matched before any figure whose sign is written on one side only.
-  for (const signRule of ['same', 'unwritten'] as const) {
+  for (const signRule of ['same', 'hyphen', 'unwritten'] as const) {
     rule = signRule
     for (const exact of [true, false]) {
       for (const pass of passes) {

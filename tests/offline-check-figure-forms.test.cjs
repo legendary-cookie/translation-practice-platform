@@ -97,3 +97,22 @@ test('review follow-up: numbers written in words', () => {
   // "a" alone is an article.
   assert.deepEqual(statuses('完成1个项目', 'a project was completed'), ['missing'])
 })
+
+test('review follow-up 2', () => {
+  // Look-alike letters accepted by case-insensitive matching do not crash the reader.
+  assert.deepEqual(statuses('There were 100 votes.', 'Было ᲃто голосов.', 'en', 'ru'), ['missing'])
+  // A math minus is never a hyphen, and exact signs are matched before a hyphen pairing.
+  assert.deepEqual(statuses('温度为−20度，型号J-20。', 'Model J-20, temperature −20 degrees.'), ['found', 'found'])
+  assert.deepEqual(statuses('温度为-20度，型号J-20。', 'Model J-20, temperature -20 degrees.'), ['found', 'found'])
+  // "+5" and "5" are different figures.
+  assert.deepEqual(statuses('温差为+5度，温度读数为5度。', 'The reading was 5 degrees.'), ['missing', 'found'])
+  // Number words join only where they form one number.
+  assert.deepEqual(statuses('订购了12件，另购了13件。', 'We ordered a dozen.'), ['unchecked', 'missing'])
+  assert.deepEqual(statuses('2号、3号、5号座位已被占用。', 'Seats two and three were occupied.'), ['unchecked', 'unchecked', 'missing'])
+  assert.deepEqual(statuses('24 eggs', 'two dozen eggs', 'en', 'en'), ['unchecked'])
+  // A Chinese spelled percentage keeps its decimals.
+  assert.deepEqual(statuses('Growth was 5%.', '增长为百分之五点五。', 'en', 'zh'), ['missing'])
+  assert.deepEqual(statuses('Growth was 5.5%.', '增长为百分之五点五。', 'en', 'zh'), ['unchecked'])
+  // Table cells separated by tabs are separate figures.
+  assert.deepEqual(statuses('总收入100万元，利润20万元。', 'Revenue\tProfit\n1 million\t200 thousand'), ['found', 'found'])
+})

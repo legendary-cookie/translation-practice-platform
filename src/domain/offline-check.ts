@@ -58,7 +58,25 @@ function unitScale(unit: string): number {
 }
 
 type FigureKind = 'quantity' | 'percent' | 'month'
-type NumberToken = { source: string; value: number; kind: FigureKind; start: number }
+/** `inDate` marks a component of a numeric date such as 2024-03-01, 1.03.2024 or 03/01/2024, whose month position is ambiguous. */
+type NumberToken = { source: string; value: number; kind: FigureKind; start: number; inDate?: boolean }
+
+/** Year-first or year-last numeric dates with one consistent separator. "1.03.2024" must not read as the decimal 1.03. */
+const NUMERIC_DATE_PATTERN = /(?<![\d.,])(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}([-/.])\d{1,2}\2\d{4})(?!\d)(?![.,]\d)/gu
+
+function numericDateTokens(text: string): { tokens: NumberToken[]; masked: string } {
+  const tokens: NumberToken[] = []
+  let masked = text
+  for (const match of text.matchAll(NUMERIC_DATE_PATTERN)) {
+    const start = match.index ?? 0
+    for (const part of match[0].matchAll(/\d+/gu)) {
+      tokens.push({ source: part[0], value: Number(part[0]), kind: 'quantity', start: start + (part.index ?? 0), inDate: true })
+    }
+    // Blank the date out (keeping offsets) so the general number pattern does not read it again.
+    masked = masked.slice(0, start) + ' '.repeat(match[0].length) + masked.slice(start + match[0].length)
+  }
+  return { tokens, masked }
+}
 
 function monthTokens(text: string, language: LanguageCode): NumberToken[] {
   if (language === 'en') {
@@ -76,7 +94,8 @@ function monthTokens(text: string, language: LanguageCode): NumberToken[] {
 
 function numericTokens(text: string, language: LanguageCode): NumberToken[] {
   const normalized = text.normalize('NFKC')
-  const raw = [...normalized.matchAll(NUMBER_PATTERNS[language])].map((match) => ({
+  const dates = numericDateTokens(normalized)
+  const raw = [...dates.masked.matchAll(NUMBER_PATTERNS[language])].map((match) => ({
     source: match[0].trim(),
     start: match.index ?? 0,
     end: (match.index ?? 0) + match[0].length,
@@ -100,7 +119,7 @@ function numericTokens(text: string, language: LanguageCode): NumberToken[] {
       start: token.start,
     }
   })
-  return [...figures, ...monthTokens(normalized, language)].sort((a, b) => a.start - b.start)
+  return [...figures, ...dates.tokens, ...monthTokens(normalized, language)].sort((a, b) => a.start - b.start)
 }
 
 function sameNumber(a: number, b: number): boolean {
@@ -149,18 +168,27 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
     available[match] = false
     found[index] = true
   }
-  const ofKind = (kind: FigureKind) => (candidate: NumberToken) => candidate.kind === kind
-  for (const pass of [
-    { source: 'percent', accepts: ofKind('percent') },
-    { source: 'month', accepts: ofKind('month') },
-    { source: 'quantity', accepts: ofKind('quantity') },
-    { source: 'quantity', accepts: ofKind('percent') },
-  ] as const) {
-    sourceTokens.forEach((token, index) => { if (token.kind === pass.source && !found[index]) claim(index, pass.accepts) })
+  // Only the first occurrence of each distinct figure claims a translated figure; repeats inherit its result,
+  // so a repeated "1000000000" cannot take the figure a different source number needs.
+  const figureKey = (token: NumberToken) => `${token.kind}:${token.value}`
+  const firstIndexByKey = new Map<string, number>()
+  sourceTokens.forEach((token, index) => { if (!firstIndexByKey.has(figureKey(token))) firstIndexByKey.set(figureKey(token), index) })
+  const isDateComponent = (token: NumberToken) => token.kind === 'quantity' && token.inDate === true
+  const passes: { source: (token: NumberToken) => boolean; accepts: (candidate: NumberToken) => boolean }[] = [
+    { source: (token) => token.kind === 'percent', accepts: (candidate) => candidate.kind === 'percent' },
+    { source: (token) => token.kind === 'month', accepts: (candidate) => candidate.kind === 'month' },
+    // A numeric date's parts may carry the month: 2024年3月1日 → 2024-03-01.
+    { source: (token) => token.kind === 'month', accepts: isDateComponent },
+    { source: (token) => token.kind === 'quantity', accepts: (candidate) => candidate.kind === 'quantity' },
+    { source: isDateComponent, accepts: (candidate) => candidate.kind === 'month' },
+    { source: (token) => token.kind === 'quantity', accepts: (candidate) => candidate.kind === 'percent' },
+  ]
+  for (const pass of passes) {
+    for (const index of firstIndexByKey.values()) if (!found[index] && pass.source(sourceTokens[index])) claim(index, pass.accepts)
   }
-  const repeatsFound = sourceTokens.map((token, index) => found[index]
-    || sourceTokens.some((other, j) => found[j] && other.kind === token.kind && other.value === token.value))
-  return sourceTokens.map(({ source, value, kind }, index) => ({ source, value, percent: kind === 'percent', found: repeatsFound[index] }))
+  return sourceTokens.map((token, index) => ({
+    source: token.source, value: token.value, percent: token.kind === 'percent', found: found[firstIndexByKey.get(figureKey(token)) ?? index],
+  }))
 }
 
 export function checkTranslation(input: OfflineCheckInput): OfflineCheckResult {

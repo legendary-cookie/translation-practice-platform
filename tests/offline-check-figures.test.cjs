@@ -15,6 +15,19 @@ test('a figure the source repeats may be translated once', () => {
   assert.deepEqual(run('出口增长15%，进口增长15%。', 'Exports and imports both grew by 15%.'), [['15%', true], ['15%', true]])
 })
 
+test('a repeated source figure cannot take the match a different figure needs', () => {
+  assert.deepEqual(run('甲1000000000元，乙1000000000元，丙1000000001元。', 'A and B each earned 1,000,000,000 yuan; C earned 1,000,000,001 yuan.').map(([, found]) => found), [true, true, true])
+})
+
+test('numeric dates carry their month', () => {
+  assert.deepEqual(run('2024年3月1日', '2024-03-01').map(([, found]) => found), [true, true, true])
+  assert.deepEqual(run('2024年3月1日', '1.03.2024', { targetLanguage: 'ru' }).map(([, found]) => found), [true, true, true])
+  assert.deepEqual(run('2024年3月1日', '03/01/2024').map(([, found]) => found), [true, true, true])
+  assert.deepEqual(run('On 2024-03-01 the plan began.', '计划于2024年3月1日启动。', { sourceLanguage: 'en', targetLanguage: 'zh' }).map(([, found]) => found), [true, true, true])
+  // A dotted date is not misread as the decimal 1.03.
+  assert.deepEqual(run('Рост 1,03 процента.', '1.03.2024', { sourceLanguage: 'ru', targetLanguage: 'zh' }), [['1,03 процента', false]])
+})
+
 test('exact values are matched before near values', () => {
   assert.deepEqual(run('1000000000 1000000001 1000000002', '1000000001 1000000002 1000000000').map(([, found]) => found), [true, true, true])
 })

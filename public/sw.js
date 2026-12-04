@@ -7,10 +7,6 @@ const AUDIO_ASSETS = [
   '/audio/interpreting/zh-community-garden.wav',
   '/audio/interpreting/en-library.wav',
   '/audio/interpreting/ru-repair.wav',
-  '/audio/interpreting/fr-rooftop.wav',
-  '/audio/interpreting/hi-seeds.wav',
-  '/audio/interpreting/es-notebook.wav',
-  '/audio/interpreting/ar-map.wav',
 ]
 const PRECACHE_MANIFEST = '/precache-manifest.json'
 

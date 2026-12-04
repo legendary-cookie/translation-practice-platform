@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fix the offline service worker, which never installed in 0.2.0 because it tried to cache four audio files removed in the CATTI 3 rework. The build now fails if the worker lists a missing file, and the packaged-app check requires an active worker.
+- Offline figure check: one figure in the translation now accounts for only one figure in the source, month names count as figures (2024年3月 = March 2024 = в марте 2024 года), and a Russian comma is read as a decimal point.
+- Clear the session-only cloud API key when the endpoint host changes, so a key is never sent to a different service.
+- Update Electron to 44.12.1 and patch build-tool advisories (`npm audit fix`). Shipped code has no known advisories; 8 remain in build tooling only.
+- Add an improvement audit: [docs/reviews/2026-12-04-improvement-audit.md](docs/reviews/2026-12-04-improvement-audit.md).
+
 ## 0.2.0 — 2026-11-10 (QA)
 
 - Focus the trainer on CATTI Level 3 and Chinese ↔ English / Chinese ↔ Russian.

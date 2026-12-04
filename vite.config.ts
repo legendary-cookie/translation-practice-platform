@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -50,6 +50,18 @@ function versionServiceWorker(): Plugin {
     closeBundle() {
       const serviceWorkerPath = join(outputDirectory, 'sw.js')
       const template = readFileSync(serviceWorkerPath, 'utf8')
+      // cache.addAll() rejects on any 404, which silently stops the service worker from installing.
+      const precacheList = (name: string) => {
+        const declaration = new RegExp(`const ${name} = \\[([\\s\\S]*?)\\]`, 'u').exec(template)
+        if (!declaration) throw new Error(`The service worker is missing its ${name} precache list.`)
+        return [...declaration[1].matchAll(/['"`]([^'"`]+)['"`]/gu)].map((match) => match[1])
+      }
+      const missingPrecacheFiles = [...precacheList('APP_SHELL'), ...precacheList('AUDIO_ASSETS')]
+        .filter((assetPath) => assetPath !== '/')
+        .filter((assetPath) => !existsSync(join(outputDirectory, ...assetPath.slice(1).split('/'))))
+      if (missingPrecacheFiles.length) {
+        throw new Error(`The service worker precaches files missing from the build: ${missingPrecacheFiles.join(', ')}`)
+      }
       const releaseHash = createHash('sha256')
 
       for (const filePath of listFiles(outputDirectory)

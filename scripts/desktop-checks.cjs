@@ -27,6 +27,12 @@ const pass = (name) => { checks.push(name); console.log('PASS', name) }
     let page = await launch()
     const origin = new URL(page.url()).origin
     assert.equal(await page.evaluate(() => isSecureContext && typeof indexedDB !== 'undefined' && Boolean(document.querySelector('#root')?.children.length)), true)
+    // A failed precache drops the registration, so wait for an active worker rather than API presence.
+    assert.equal(await page.evaluate(() => Promise.race([
+      navigator.serviceWorker.ready.then((registration) => Boolean(registration.active)),
+      new Promise((resolve) => setTimeout(() => resolve(false), 20000)),
+    ])), true, 'The offline service worker did not install')
+    pass('Offline service worker installs and activates in the packaged app')
     await page.locator('.sidebar').getByRole('button', { name: 'Practice', exact: true }).click()
     await page.getByRole('button', { name: 'Open translation desk' }).click()
     await page.locator('#translation-answer').fill('Desktop relaunch fixture 中文 العربية')

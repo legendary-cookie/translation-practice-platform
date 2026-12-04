@@ -9,3 +9,4 @@ android/app/build/
 !.env.example
 
 .browser-qa/
+.playwright-mcp/

@@ -37,7 +37,7 @@ import { ExamCatalog } from './features/exam/ExamCatalog'
 import { ExamRunner } from './features/exam/ExamRunner'
 import { ExamResultsReport } from './features/exam/ExamResultsReport'
 import { approveExamPassageFeedback, ExamEvaluationBlockedError, evaluateExamRun, type ApprovedExamFeedbackCheckpoint } from './features/exam/exam-evaluator'
-import { snapshotExamProfile } from './domain/exam'
+import { resolveRunProfile, snapshotExamProfile } from './domain/exam'
 import { DEFAULT_EXAM_PROFILES } from './data/exam-profiles'
 import { getInterpretingExerciseById } from './data/interpreting-exercises'
 import { ModelCapabilityStatus } from './features/settings/ModelCapabilityStatus'
@@ -832,20 +832,12 @@ export default function App() {
   }
 
   async function handleResumeExamRun(run: ActiveExamRun) {
-    const profile =
-      examProfiles.find((p) => p.id === run.profileId) ??
-      DEFAULT_EXAM_PROFILES.find((p) => p.id === run.profileId)
+    // Runs carry the profile they started with; older runs resume only if the installed version still matches.
+    const profile = resolveRunProfile(run, [...examProfiles, ...DEFAULT_EXAM_PROFILES])
     if (!profile) {
       setSelectedExamProfile(undefined)
       setExamView('catalog')
-      setExamEvaluationNotice('This saved exam uses a profile that is no longer available. Discard the saved attempt before starting a new simulation.')
-      setCurrentPage('exam')
-      return
-    }
-    if (run.profileVersion !== profile.version) {
-      setSelectedExamProfile(undefined)
-      setExamView('catalog')
-      setExamEvaluationNotice(`This saved exam uses profile version ${run.profileVersion}, but version ${profile.version} is now installed. It cannot be resumed safely; discard the saved attempt before starting a new simulation.`)
+      setExamEvaluationNotice('This saved exam was started with an exam version that is no longer installed, so it cannot be resumed. Its saved answers are shown below; copy them before you discard the attempt.')
       setCurrentPage('exam')
       return
     }
@@ -1009,6 +1001,8 @@ export default function App() {
           revision: Math.max(0, completedRun.revision ?? 0) + 1,
           evaluationPausedAt: undefined,
           lastSavedAt: new Date().toISOString(),
+          // The clock was stopped while the submission was paused; restart it from now.
+          clockAnchorAt: new Date().toISOString(),
         }
         try {
           await database.saveExamRun(resumableRun)
@@ -1090,6 +1084,8 @@ export default function App() {
         revision: Math.max(0, pending.run.revision ?? 0) + 1,
         evaluationPausedAt: undefined,
         lastSavedAt: new Date().toISOString(),
+        // The clock was stopped while the submission was paused; restart it from now.
+        clockAnchorAt: new Date().toISOString(),
       }
       await database.saveExamRun(resumableRun)
       if (dataLoadGeneration.current !== submissionGeneration) {

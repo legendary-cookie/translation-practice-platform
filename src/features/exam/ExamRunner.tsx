@@ -176,6 +176,7 @@ export function ExamRunner({
           runRef.current,
           profile,
           elapsedSeconds,
+          nextAnchorMs,
         )
         let nextRun = updatedRun
         let advancedSection = false

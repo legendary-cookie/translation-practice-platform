@@ -51,9 +51,11 @@ export function createActiveExamRun(profile: ExamProfile): ActiveExamRun {
     id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     profileId: profile.id,
     profileVersion: profile.version,
+    profileSnapshot: snapshotExamProfile(profile),
     status: 'in-progress',
     startedAt: now,
     lastSavedAt: now,
+    clockAnchorAt: now,
     currentSectionIndex: 0,
     overallRemainingSeconds: Math.max(0, Math.round(profile.totalDurationMinutes * 60)),
     sectionRemainingSeconds,
@@ -66,6 +68,8 @@ export function decrementTimers(
   run: ActiveExamRun,
   profile: ExamProfile,
   elapsedSeconds: number,
+  /** The wall-clock time the decremented values are accurate for. */
+  anchorMs = Date.now(),
 ): { run: ActiveExamRun; sectionExpired: boolean; overallExpired: boolean } {
   const safeElapsed = Math.max(0, Math.round(elapsedSeconds))
   const overallRemainingSeconds = Math.max(0, run.overallRemainingSeconds - safeElapsed)
@@ -92,6 +96,7 @@ export function decrementTimers(
     overallRemainingSeconds,
     sectionRemainingSeconds: nextSectionRemainingSeconds,
     lastSavedAt: new Date().toISOString(),
+    clockAnchorAt: new Date(anchorMs).toISOString(),
     revision: safeElapsed > 0 ? Math.max(0, run.revision ?? 0) + 1 : run.revision,
   }
 
@@ -203,6 +208,28 @@ export function isValidActiveRun(value: unknown): value is ActiveExamRun {
     typeof candidate.answers === 'object' &&
     candidate.answers !== null
   )
+}
+
+function isUsableProfileSnapshot(run: ActiveExamRun, snapshot: unknown): snapshot is ExamProfile {
+  if (typeof snapshot !== 'object' || snapshot === null) return false
+  const profile = snapshot as Partial<ExamProfile>
+  return profile.id === run.profileId && profile.version === run.profileVersion && Array.isArray(profile.sections)
+    && profile.sections.length > 0 && profile.sections.every(section => typeof section?.id === 'string' && Array.isArray(section.passages))
+}
+
+/**
+ * The profile a saved run can be resumed with: the snapshot it was started with, or for runs saved before snapshots
+ * existed, the installed profile if its version still matches. Undefined means the run cannot be resumed safely.
+ */
+export function resolveRunProfile(run: ActiveExamRun, installed: readonly ExamProfile[]): ExamProfile | undefined {
+  if (isUsableProfileSnapshot(run, run.profileSnapshot)) return run.profileSnapshot
+  return installed.find(profile => profile.id === run.profileId && profile.version === run.profileVersion)
+}
+
+/** When a run's remaining-time fields were last accurate; runs saved before clockAnchorAt existed use lastSavedAt. */
+export function examClockAnchorMs(run: ActiveExamRun): number {
+  const anchor = Date.parse(run.clockAnchorAt ?? '')
+  return Number.isFinite(anchor) ? anchor : Date.parse(run.lastSavedAt)
 }
 
 export function getElapsedTimerTick(anchorMs: number, nowMs: number): { elapsedSeconds: number; nextAnchorMs: number } {

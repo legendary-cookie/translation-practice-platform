@@ -6,6 +6,7 @@ import { getLanguage } from '../../domain/languages'
 import type { LocalModelProgress } from '../../ai/local-provider'
 import type { ActiveExamRun, ConsolidatedExamResult, Exercise, SessionRecord } from '../../domain/types'
 import { formatSeconds } from '../../domain/exam'
+import { sessionOverallScore } from '../../domain/scoring'
 import { useRecoveryCountdown } from '../exam/use-recovery-countdown'
 import type { SessionHistoryStatus } from '../practice/session-history'
 
@@ -148,7 +149,7 @@ export function Dashboard({
                 <div className="activity-row" key={session.id}>
                   <span>{getLanguage(session.sourceLanguage).nativeLabel} → {getLanguage(session.targetLanguage).nativeLabel}</span>
                   <strong>
-                    {session.feedback.overallScore}/100
+                    {sessionOverallScore(session.feedback)}/100
                     <small className="muted-label" style={{ display: 'block', fontSize: '0.65rem' }}>{t("Practice estimate")}</small>
                   </strong>
                 </div>
@@ -161,15 +162,20 @@ export function Dashboard({
           <article className="info-card">
             <div className="info-card__topline">
               <span className="eyebrow">{t("Exam Simulation")}</span>
-              <span className="muted-label">{recentExamResults.length}{t(" practice estimate")}{recentExamResults.length === 1 ? '' : 's'}</span>
+              <span className="muted-label">{t("Completed mocks: {0}", recentExamResults.length)}</span>
             </div>
             <h3>{t("Latest Mock Exam")}</h3>
             <div className="activity-row">
               <span>{recentExamResults[0].examTitle}</span>
-              <strong>
-                {recentExamResults[0].totalScore} / {recentExamResults[0].maxScore}
-                <small className="muted-label" style={{ display: 'block', fontSize: '0.65rem' }}>{t("Practice estimate")}</small>
-              </strong>
+              {recentExamResults[0].evaluationKind === 'offline' ? (
+                // Offline-only mocks have no AI grade, so a 0 / N total would read as a failing score.
+                <strong>{t("Offline check")}<small className="muted-label" style={{ display: 'block', fontSize: '0.65rem' }}>{t("No AI grade requested")}</small></strong>
+              ) : (
+                <strong>
+                  {recentExamResults[0].totalScore} / {recentExamResults[0].maxScore}
+                  <small className="muted-label" style={{ display: 'block', fontSize: '0.65rem' }}>{t("Practice estimate")}</small>
+                </strong>
+              )}
             </div>
             <button className="text-button" type="button" onClick={() => onNavigate('exam')}>{t("Open exam catalog ")}<span aria-hidden="true">→</span>
             </button>

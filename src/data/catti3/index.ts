@@ -22,12 +22,6 @@ export const CATTI3_EXAM_PASSAGE_IDS = {
   },
 } as const
 
-export function getCatti3Passage(id: string): Catti3Passage {
-  const passage = CATTI3_PASSAGES.find((candidate) => candidate.id === id)
-  if (!passage) throw new Error(`Unknown CATTI 3 passage: ${id}`)
-  return passage
-}
-
 export function getPracticePassages(source: Catti3Language, target: Catti3Language): Catti3Passage[] {
   return CATTI3_PASSAGES.filter(
     (passage) => passage.usage === 'practice' && passage.sourceLanguage === source && passage.targetLanguages.includes(target),

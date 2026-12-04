@@ -4,6 +4,7 @@ import type { SessionHistoryStatus } from '../practice/session-history'
 import { getLanguage } from '../../domain/languages'
 import type { ConsolidatedExamResult, InterpretingSessionRecord, ScoreDimension, SessionRecord } from '../../domain/types'
 import { PRACTICE_ESTIMATE_DISCLAIMER } from '../../domain/exam'
+import { sessionOverallScore } from '../../domain/scoring'
 
 function InterpretingHistoryActions({
   session,
@@ -142,7 +143,7 @@ export function ProgressPage({
   }
 
   // Written translation stats
-  const overallAverage = average(sessions.map((session) => session.feedback.overallScore))
+  const overallAverage = average(sessions.map((session) => sessionOverallScore(session.feedback)))
   const dimensionAverages = dimensions.reduce<Record<ScoreDimension, number>>((result, dimension) => {
     result[dimension] = average(sessions.map((session) => session.feedback.dimensions[dimension]))
     return result
@@ -151,7 +152,7 @@ export function ProgressPage({
     const key = `${session.sourceLanguage}-${session.targetLanguage}`
     const current = result.get(key) ?? { sourceLanguage: session.sourceLanguage, targetLanguage: session.targetLanguage, count: 0, average: [] }
     current.count += 1
-    current.average.push(session.feedback.overallScore)
+    current.average.push(sessionOverallScore(session.feedback))
     result.set(key, current)
     return result
   }, new Map())
@@ -253,10 +254,10 @@ export function ProgressPage({
                               <small>{formatDate(session.createdAt)}{t(" · Practice estimate")}</small>
                             </div>
                             <div className="trend-row__track">
-                              <span style={{ width: `${session.feedback.overallScore}%` }} />
+                              <span style={{ width: `${sessionOverallScore(session.feedback)}%` }} />
                             </div>
                             <strong>
-                              {session.feedback.overallScore}
+                              {sessionOverallScore(session.feedback)}
                               <small className="muted-label" style={{ display: 'block', fontSize: '0.65rem' }}>{t("Practice estimate")}</small>
                             </strong>
                           </div>

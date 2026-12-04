@@ -6,6 +6,7 @@ import { database } from '../../storage/database'
 import { newReviewState } from '../../domain/learning'
 import { getLanguage } from '../../domain/languages'
 import type { Exercise, FeedbackAnnotation, ScoreDimension, TranslationFeedback } from '../../domain/types'
+import { sessionOverallScore } from '../../domain/scoring'
 
 const dimensionLabels: Record<ScoreDimension, string> = {
   accuracy: 'Accuracy and meaning',
@@ -63,7 +64,7 @@ export function FeedbackPanel({
     <div className="feedback-layout">
       <OfflineCheckPanel input={{ ...exercise, paragraphs: exercise.paragraphs ?? [], keyTerms: exercise.keyTerms ?? [], translation: answer }} />
       <section className="feedback-summary">
-        <div className="feedback-summary__topline"><div><div className="feedback-summary__actions"><button className="back-button" type="button" onClick={onRevise}>{t("← Revise translation")}</button><button className="back-button" type="button" onClick={onChangeSetup}>{t("← Change setup")}</button></div><p className="eyebrow">{t("Feedback · ")}{exercise.title}</p><h2>{t("Your practice readout.")}</h2></div><div className="estimate-badge"><strong>{feedback.overallScore}</strong><span>{t("Practice estimate")}<br />{t("out of 100")}</span></div></div>
+        <div className="feedback-summary__topline"><div><div className="feedback-summary__actions"><button className="back-button" type="button" onClick={onRevise}>{t("← Revise translation")}</button><button className="back-button" type="button" onClick={onChangeSetup}>{t("← Change setup")}</button></div><p className="eyebrow">{t("Feedback · ")}{exercise.title}</p><h2>{t("Your practice readout.")}</h2></div><div className="estimate-badge"><strong>{sessionOverallScore(feedback)}</strong><span>{t("Practice estimate")}<br />{t("out of 100")}</span></div></div>
         <div className="estimate-notice"><span>{t("Practice estimate only")}</span><p>{t("This feedback is for study and reflection. It is not an official CATTI result.")}</p></div>
         <p className="feedback-summary__copy">{feedback.summary}</p>
         <div className="dimension-grid">{(Object.keys(dimensionLabels) as ScoreDimension[]).map((dimension) => <div className="dimension-score" key={dimension}><div><span>{t(dimensionLabels[dimension])}</span><strong>{feedback.dimensions[dimension]}</strong></div><div className="score-track"><span style={{ width: `${feedback.dimensions[dimension]}%` }} /></div></div>)}</div>

@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-04 (QA)
 
 - Fix the offline service worker, which never installed in 0.2.0 because it tried to cache four audio files removed in the CATTI 3 rework. The build now fails if the worker lists a missing file, and the packaged-app check requires an active worker.
-- Offline figure check: one figure in the translation now accounts for only one figure in the source, month names count as figures (2024年3月 = March 2024 = в марте 2024 года), and a Russian comma is read as a decimal point.
-- Clear the session-only cloud API key when the endpoint host changes, so a key is never sent to a different service.
+- Offline figure check:
+  - One figure in the translation accounts for one distinct source figure, so "15" and "15%" can no longer both be satisfied by one "15%". A figure the source repeats may still be translated once ("both grew by 15%").
+  - Calendar months count as figures: 2024年3月 = March 2024 = в марте 2024 года = 2024-03-01. 3个项目 is not satisfied by "March", and "the Long March" or "Theresa May" are not read as months.
+  - A Russian comma is read as a decimal point.
+- The session-only cloud API key is used only with the endpoint it was typed for. If the endpoint changes to another service, the key is withheld and the form says so.
 - Update Electron to 44.12.1 and patch build-tool advisories (`npm audit fix`). Shipped code has no known advisories; 8 remain in build tooling only.
 - Add an improvement audit: [docs/reviews/2026-12-04-improvement-audit.md](docs/reviews/2026-12-04-improvement-audit.md).
 

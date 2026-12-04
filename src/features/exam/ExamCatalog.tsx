@@ -1,4 +1,4 @@
-import { isSupportedCatti3Profile } from '../../data/exam-profiles'
+import { DEFAULT_EXAM_PROFILES, isSupportedCatti3Profile } from '../../data/exam-profiles'
 import { t } from '../../i18n'
 import { useState } from 'react'
 import type { ActiveExamRun, ExamProfile, LanguageCode } from '../../domain/types'
@@ -36,7 +36,7 @@ export function ExamCatalog({
   const [selectedLanguage, setSelectedLanguage] = useState<'all' | LanguageCode>('all')
   const activeRemainingSeconds = useRecoveryCountdown(activeRun)
 
-  const activeRunProfile = activeRun ? resolveRunProfile(activeRun, profiles) : undefined
+  const activeRunProfile = activeRun ? resolveRunProfile(activeRun, [...profiles, ...DEFAULT_EXAM_PROFILES]) : undefined
   // A run saved before profile snapshots existed cannot be resumed once its exam version is replaced or retired.
   const canResumeActiveRun = Boolean(activeRunProfile)
 

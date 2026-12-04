@@ -27,27 +27,43 @@ function setGlobal(t, key, value) {
   t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key])
 }
 
-/** A learning-card store whose transactions commit only on `done` and roll back on abort. */
-function fixture(t) {
+/**
+ * A learning-card store modelled on IndexedDB readwrite transactions: they run one at a time, commit when `done` is
+ * reached, and roll back on abort or on a failed request (which also rejects `done`).
+ */
+function fixture(t, options = {}) {
   setGlobal(t, 'localStorage', memoryStorage())
   const cards = new Map()
+  let queue = Promise.resolve()
   const db = {
     put: async (_name, value) => { cards.set(value.id, structuredClone(value)) },
     get: async (_name, id) => cards.get(id),
     getAll: async () => [...cards.values()],
-    delete: async (_name, id) => { cards.delete(id) },
     transaction() {
-      const staged = new Map(cards)
-      let aborted = false
+      const turn = queue
+      let release
+      queue = new Promise((resolve) => { release = resolve })
+      let staged, state = 'open', settle
+      const done = new Promise((resolve, reject) => { settle = { resolve, reject } })
+      const begin = async () => { await turn; staged ??= new Map(cards) }
+      const fail = (error) => { if (state === 'open') { state = 'aborted'; settle.reject(error); release() } }
       return {
-        store: { get: async (id) => staged.get(id), put: async (value) => { staged.set(value.id, structuredClone(value)) } },
-        abort() { aborted = true },
+        store: {
+          get: async (id) => { await begin(); return staged.get(id) },
+          put: async (value) => {
+            await begin()
+            if (options.failPut) { fail(new Error('AbortError')); throw new Error('QuotaExceededError') }
+            staged.set(value.id, structuredClone(value))
+          },
+          delete: async (id) => { await begin(); staged.delete(id) },
+        },
+        abort() { if (state !== 'open') throw new Error('InvalidStateError'); fail(new Error('AbortError')) },
         get done() {
-          return (async () => {
-            if (aborted) throw new Error('aborted')
-            cards.clear()
-            for (const [k, v] of staged) cards.set(k, v)
-          })()
+          if (state === 'open') {
+            state = 'committed'
+            void begin().then(() => { cards.clear(); for (const [k, v] of staged) cards.set(k, v); settle.resolve(); release() })
+          }
+          return done
         },
       }
     },
@@ -81,7 +97,7 @@ test('a stale tab cannot overwrite a newer edit from another tab', async (t) => 
 test('a card deleted in another tab is not recreated by a stale edit', async (t) => {
   const f = fixture(t)
   await f.database.saveLearningCard(card())
-  await f.database.deleteLearningCard('c1')
+  await f.database.deleteLearningCard({ id: 'c1', revision: 0 })
   await assert.rejects(f.database.updateLearningCard(card({ revision: 0, mastered: true })), f.LearningCardConflictError)
   assert.equal(f.cards.has('c1'), false)
 })
@@ -92,4 +108,40 @@ test('cards saved before revisions existed can still be updated once', async (t)
   const saved = await f.database.updateLearningCard(card({ mastered: true }))
   assert.equal(saved.revision, 1)
   await assert.rejects(f.database.updateLearningCard(card({ mastered: false })), f.LearningCardConflictError)
+})
+
+test('two tabs saving from the same revision at once: exactly one save commits', async (t) => {
+  const f = fixture(t)
+  await f.database.saveLearningCard(card())
+  const results = await Promise.allSettled([
+    f.database.updateLearningCard(card({ revision: 0, notes: 'Tab A' })),
+    f.database.updateLearningCard(card({ revision: 0, notes: 'Tab B' })),
+  ])
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'])
+  assert.ok(results.find((r) => r.status === 'rejected').reason instanceof f.LearningCardConflictError)
+  assert.equal(f.cards.get('c1').revision, 1)
+  assert.equal(f.cards.get('c1').notes, results[0].status === 'fulfilled' ? 'Tab A' : 'Tab B')
+})
+
+test('a stale delete does not remove a card edited in another tab', async (t) => {
+  const f = fixture(t)
+  await f.database.saveLearningCard(card())
+  await f.database.updateLearningCard(card({ revision: 0, notes: 'Edited in tab B' }))
+  await assert.rejects(f.database.deleteLearningCard({ id: 'c1', revision: 0 }), f.LearningCardConflictError)
+  assert.equal(f.cards.get('c1').notes, 'Edited in tab B')
+  await f.database.deleteLearningCard({ id: 'c1', revision: 1 })
+  assert.equal(f.cards.has('c1'), false)
+})
+
+test('a failed write reports its error and leaves no unhandled rejection', async (t) => {
+  const f = fixture(t, { failPut: true })
+  f.cards.set('c1', card({ revision: 0 }))
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+  await assert.rejects(f.database.updateLearningCard(card({ revision: 0, mastered: true })), /QuotaExceededError/)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(unhandled, [])
+  assert.equal(f.cards.get('c1').mastered, undefined)
 })

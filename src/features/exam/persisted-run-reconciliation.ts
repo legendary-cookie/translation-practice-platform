@@ -1,5 +1,5 @@
 import type { ActiveExamRun, ExamProfile } from '../../domain/types'
-import { advanceSection, decrementTimers, examClockAnchorMs, isLastSection } from '../../domain/exam'
+import { advanceSection, decrementTimers, examClockAnchorMs, isLastSection, withExplicitClockAnchor } from '../../domain/exam'
 
 export function reconcilePersistedRun(
   run: ActiveExamRun,
@@ -7,13 +7,13 @@ export function reconcilePersistedRun(
   nowMs = Date.now(),
 ): ActiveExamRun {
   if (run.evaluationPausedAt) return run
-  const anchorMs = examClockAnchorMs(run)
-  const elapsedSinceAnchor = Number.isFinite(anchorMs)
-    ? Math.max(0, Math.floor((nowMs - anchorMs) / 1000))
-    : 0
-  if (elapsedSinceAnchor === 0) return run
+  // Older runs get an explicit anchor now, so answer saves (which move lastSavedAt) cannot move it later.
+  const anchored = withExplicitClockAnchor(run, nowMs)
+  const anchorMs = examClockAnchorMs(anchored)
+  const elapsedSinceAnchor = Math.max(0, Math.floor((nowMs - anchorMs) / 1000))
+  if (elapsedSinceAnchor === 0) return anchored
 
-  const { run: updatedRun, overallExpired } = decrementTimers(run, profile, elapsedSinceAnchor, anchorMs + elapsedSinceAnchor * 1000)
+  const { run: updatedRun, overallExpired } = decrementTimers(anchored, profile, elapsedSinceAnchor, anchorMs + elapsedSinceAnchor * 1000)
   let nextRun = updatedRun
   if (!overallExpired) {
     while (!isLastSection(nextRun, profile)) {

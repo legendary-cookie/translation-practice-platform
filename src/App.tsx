@@ -37,7 +37,7 @@ import { ExamCatalog } from './features/exam/ExamCatalog'
 import { ExamRunner } from './features/exam/ExamRunner'
 import { ExamResultsReport } from './features/exam/ExamResultsReport'
 import { approveExamPassageFeedback, ExamEvaluationBlockedError, evaluateExamRun, type ApprovedExamFeedbackCheckpoint } from './features/exam/exam-evaluator'
-import { resolveRunProfile, snapshotExamProfile } from './domain/exam'
+import { resolveRunProfile, resumeClockAfterPause, snapshotExamProfile } from './domain/exam'
 import { DEFAULT_EXAM_PROFILES } from './data/exam-profiles'
 import { getInterpretingExerciseById } from './data/interpreting-exercises'
 import { ModelCapabilityStatus } from './features/settings/ModelCapabilityStatus'
@@ -997,12 +997,8 @@ export default function App() {
       } else {
         const reason = error instanceof Error ? error.message : 'Evaluation could not be completed.'
         const resumableRun = {
-          ...completedRun,
+          ...resumeClockAfterPause(completedRun),
           revision: Math.max(0, completedRun.revision ?? 0) + 1,
-          evaluationPausedAt: undefined,
-          lastSavedAt: new Date().toISOString(),
-          // The clock was stopped while the submission was paused; restart it from now.
-          clockAnchorAt: new Date().toISOString(),
         }
         try {
           await database.saveExamRun(resumableRun)
@@ -1080,12 +1076,8 @@ export default function App() {
     setIsEvaluatingExam(true)
     try {
       const resumableRun = {
-        ...pending.run,
+        ...resumeClockAfterPause(pending.run),
         revision: Math.max(0, pending.run.revision ?? 0) + 1,
-        evaluationPausedAt: undefined,
-        lastSavedAt: new Date().toISOString(),
-        // The clock was stopped while the submission was paused; restart it from now.
-        clockAnchorAt: new Date().toISOString(),
       }
       await database.saveExamRun(resumableRun)
       if (dataLoadGeneration.current !== submissionGeneration) {

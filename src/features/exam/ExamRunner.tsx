@@ -10,6 +10,8 @@ import {
   advanceSectionAndForfeitTime,
   getElapsedTimerTick,
   isLastSection,
+  examClockAnchorMs,
+  resumeClockAfterPause,
 } from '../../domain/exam'
 import { database } from '../../storage/database'
 import { reconcilePersistedRun } from './persisted-run-reconciliation'
@@ -223,7 +225,7 @@ export function ExamRunner({
 
     const startTimer = () => {
       if (timerIntervalRef.current !== undefined) return
-      lastTickTime.current = Date.now()
+      lastTickTime.current = clockStartMs(runRef.current)
       timerIntervalRef.current = window.setInterval(tick, 1000)
     }
     startTimerRef.current = startTimer
@@ -381,11 +383,10 @@ export function ExamRunner({
     stopTimer()
     const previousRun = runRef.current
     isDirtyRef.current = false
+    // Leaving a paused submission must not charge the pause; an ordinary exit keeps the clock anchor as it is.
     const exitingRun = {
-      ...previousRun,
+      ...(previousRun.evaluationPausedAt ? resumeClockAfterPause(previousRun) : { ...previousRun, lastSavedAt: new Date().toISOString() }),
       revision: Math.max(0, previousRun.revision ?? 0) + 1,
-      evaluationPausedAt: undefined,
-      lastSavedAt: new Date().toISOString(),
     }
     runRef.current = exitingRun
     setRun(exitingRun)
@@ -403,7 +404,7 @@ export function ExamRunner({
       setRun(resumedRun)
       submissionStartedRef.current = false
       exitInProgressRef.current = false
-      lastTickTime.current = Date.now()
+      lastTickTime.current = clockStartMs(resumedRun)
       isDirtyRef.current = true
       startTimerRef.current?.()
       reportPersistenceError('The save-and-exit exam state', error)
@@ -533,4 +534,10 @@ export function ExamRunner({
       )}
     </div>
   )
+}
+
+/** Where the live timer starts counting: the run's clock anchor, so a resume or restart neither drops nor repeats seconds. */
+function clockStartMs(run: ActiveExamRun, nowMs = Date.now()): number {
+  const anchorMs = examClockAnchorMs(run)
+  return Number.isFinite(anchorMs) && anchorMs <= nowMs ? anchorMs : nowMs
 }

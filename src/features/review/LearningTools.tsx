@@ -25,7 +25,8 @@ export function LearningTools() {
   const [notes, setNotes] = useState('')
   const [sourceLanguage, setSourceLanguage] = useState<LanguageCode>('zh')
   const [targetLanguage, setTargetLanguage] = useState<LanguageCode>('en')
-  const [revealed, setRevealed] = useState(false)
+  // The card the learner revealed, by id and revision, so a refresh that changes the due card cannot carry a reveal over.
+  const [revealedKey, setRevealedKey] = useState<string>()
   const [now, setNow] = useState(Date.now())
   async function reload() {
     const epoch = generation.current
@@ -44,21 +45,24 @@ export function LearningTools() {
     const clock = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => { alive = false; unsubscribe(); unsubscribeChanges(); window.clearInterval(clock) }
   }, [])
-  async function refresh() {
+  async function refresh(): Promise<LearningCard[] | undefined> {
     const epoch = generation.current
-    try { const value = await database.listLearningCards(); if (epoch === generation.current) { setCards(value); setNow(Date.now()) } }
+    try { const value = await database.listLearningCards(); if (epoch === generation.current) { setCards(value); setNow(Date.now()); return value } }
     catch { /* Keep the cards already shown; the next save still checks for conflicts. */ }
+    return undefined
   }
   /** Shows the other tab's version and asks the learner to repeat the change on it. Returns true for a conflict. */
   async function handleConflict(error: unknown): Promise<boolean> {
     if (!(error instanceof LearningCardConflictError)) return false
     await refresh()
-    setRevealed(false)
+    setRevealedKey(undefined)
     setError('This card was changed in another tab. The latest version is shown now; make your change again.')
     return true
   }
   const due = cards.filter((card) => !card.mastered && Date.parse(card.review.dueAt) <= now).sort((a, b) => a.review.dueAt.localeCompare(b.review.dueAt))
   const current = due[0]
+  const revealed = current !== undefined && revealedKey === cardKey(current)
+  function setRevealed(value: boolean) { setRevealedKey(value && current ? cardKey(current) : undefined) }
   const nextReviewAt = nextActiveReviewAt(cards)
   const shown = cards.filter((card) => card.kind === tab && (filterLanguage === 'all' || card.sourceLanguage === filterLanguage || card.targetLanguage === filterLanguage) && (dimensionFilter === 'all' || card.dimension === dimensionFilter || tab === 'glossary') && `${card.source} ${card.target} ${card.notes}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
   function resetForm() { setEditing(undefined); setSource(''); setTarget(''); setNotes('') }
@@ -73,13 +77,20 @@ export function LearningTools() {
       setCards((items) => [...items.filter((item) => item.id !== saved.id), saved]); resetForm()
     }
     catch (error) {
-      if (editing && error instanceof LearningCardConflictError) { await refresh(); setError('This card was changed in another tab, so your edit was not saved. Your text remains in the form; reopen the card to edit its latest version.'); return }
+      if (editing && error instanceof LearningCardConflictError) {
+        // Keep the learner's draft in the form and point the edit at the latest stored version, so saving again
+        // deliberately replaces it. If the card was deleted, saving again keeps the draft as a new card.
+        const latest = (await refresh())?.find((item) => item.id === editing.id)
+        if (latest) { setEditing(latest); setError('This card was changed in another tab, so your edit was not saved. Your text is still in the form: save again to replace the other version with it, or cancel the edit to keep the other version.') }
+        else { setEditing(undefined); setError('This card was deleted in another tab, so your edit was not saved. Your text is still in the form: save again to keep it as a new card.') }
+        return
+      }
       setError('This card could not be saved. Your text remains in the form; try again.')
     }
     finally { setBusy(false) }
   }
   async function grade(value: 1 | 2 | 3 | 4) {
-    if (!current || busy) return
+    if (!current || busy || !revealed) return
     const epoch = generation.current
     setBusy(true); setError(undefined)
     const updated = { ...current, review: reviewCard(current.review, value) }
@@ -99,8 +110,8 @@ export function LearningTools() {
     if (!window.confirm(t('Delete this saved learning card?'))) return
     const epoch = generation.current
     setBusy(true)
-    try { await database.deleteLearningCard(card.id); if (epoch !== generation.current) return; setCards((items) => items.filter((item) => item.id !== card.id)); if (editing?.id === card.id) resetForm() }
-    catch { setError('The card could not be deleted. It remains saved on this device.') }
+    try { await database.deleteLearningCard(card); if (epoch !== generation.current) return; setCards((items) => items.filter((item) => item.id !== card.id)); if (editing?.id === card.id) resetForm() }
+    catch (error) { if (!await handleConflict(error)) setError('The card could not be deleted. It remains saved on this device.') }
     finally { setBusy(false) }
   }
   return <section className="learning-tools settings-card" aria-labelledby="learning-heading"><div className="section-heading"><div><p className="eyebrow">{t("Your learning library")}</p><h2 id="learning-heading">{t("Keep useful language close.")}</h2></div><span className="muted-label">{t("Local only · ")}{cards.length}{t(" cards")}</span></div>
@@ -113,3 +124,5 @@ export function LearningTools() {
     {error && <p className="settings-error" role="alert">{t(error)}</p>}
   </section>
 }
+
+function cardKey(card: LearningCard): string { return `${card.id}:${card.revision ?? 0}` }

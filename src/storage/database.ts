@@ -268,6 +268,34 @@ export function subscribeToLearningCardsChanged(listener: () => void): () => voi
   return () => { channel?.removeEventListener('message', listener); channel?.close() }
 }
 
+interface LearningCardWriteStore {
+  put(card: LearningCard): Promise<unknown>
+  delete(id: string): Promise<unknown>
+}
+
+/**
+ * Runs `write` in one readwrite transaction only if the stored card is still at `card.revision`. A card that is missing
+ * was deleted in another tab and is not recreated. Throws LearningCardConflictError instead of overwriting.
+ */
+async function changeLearningCardIfUnchanged(card: Pick<LearningCard, 'id' | 'revision'>,
+  write: (store: LearningCardWriteStore) => Promise<unknown>): Promise<void> {
+  await withDataWrite(async () => {
+    const transaction = (await getDatabase()).transaction('learningCards', 'readwrite')
+    try {
+      const stored = await transaction.store.get(card.id)
+      if (!stored || (stored.revision ?? 0) !== (card.revision ?? 0)) throw new LearningCardConflictError()
+      await write(transaction.store as unknown as LearningCardWriteStore)
+      await transaction.done
+    } catch (error) {
+      // Abort and drain `done` so a failed request or a conflict leaves no unhandled rejection behind.
+      try { transaction.abort() } catch { /* The transaction may already be finished. */ }
+      try { await transaction.done } catch { /* Report the original failure. */ }
+      throw error
+    }
+  })
+  publishLearningCardsChanged()
+}
+
 function mergeExamRunRecoverySnapshots(runs: ActiveExamRun[], completedRunIds: Set<string>): ActiveExamRun[] {
   const storage = getLocalStorage()
   const runsById = new Map(runs
@@ -501,27 +529,13 @@ export const database = {
    * revision or deleted it. Returns the saved card; throws LearningCardConflictError instead of overwriting.
    */
   async updateLearningCard(card: LearningCard): Promise<LearningCard> {
-    const saved = await withDataWrite(async () => {
-      const transaction = (await getDatabase()).transaction('learningCards', 'readwrite')
-      const stored = await transaction.store.get(card.id)
-      const expected = card.revision ?? 0
-      // Only existing cards are updated; a missing one was deleted in another tab and must not be recreated.
-      if (!stored || (stored.revision ?? 0) !== expected) {
-        transaction.abort()
-        await transaction.done.catch(() => undefined)
-        throw new LearningCardConflictError()
-      }
-      const next = { ...card, revision: expected + 1 }
-      await transaction.store.put(next)
-      await transaction.done
-      return next
-    })
-    publishLearningCardsChanged()
-    return saved
+    const next = { ...card, revision: (card.revision ?? 0) + 1 }
+    await changeLearningCardIfUnchanged(card, (store) => store.put(next))
+    return next
   },
-  async deleteLearningCard(id: string): Promise<void> {
-    await withDataWrite(async () => { await (await getDatabase()).delete('learningCards', id) })
-    publishLearningCardsChanged()
+  /** Deletes the card only if it is still at the revision the learner saw; throws LearningCardConflictError otherwise. */
+  async deleteLearningCard(card: Pick<LearningCard, 'id' | 'revision'>): Promise<void> {
+    await changeLearningCardIfUnchanged(card, (store) => store.delete(card.id))
   },
   async listSessions(): Promise<SessionRecord[]> {
     const db = await getDatabase()

@@ -264,14 +264,15 @@ export function reconcileExamRunRecoverySnapshot(
   const newer = matchingSnapshots
     .filter((snapshot) => (snapshot.revision ?? 0) > (persisted.revision ?? 0))
     .sort((left, right) => (right.revision ?? 0) - (left.revision ?? 0))[0]
+  // The journal never holds the profile snapshot (it is immutable and large), so keep the stored one.
   if (newer) {
-    return { ...newer, editorLeaseExpiresAt: persisted.editorLeaseExpiresAt ?? newer.editorLeaseExpiresAt }
+    return { ...newer, profileSnapshot: newer.profileSnapshot ?? persisted.profileSnapshot, editorLeaseExpiresAt: persisted.editorLeaseExpiresAt ?? newer.editorLeaseExpiresAt }
   }
   if (persisted.editorToken === undefined) {
     const legacy = matchingSnapshots.find((snapshot) =>
       (snapshot.revision ?? 0) === (persisted.revision ?? 0)
       && Date.parse(snapshot.lastSavedAt) > Date.parse(persisted.lastSavedAt))
-    if (legacy) return legacy
+    if (legacy) return { ...legacy, profileSnapshot: legacy.profileSnapshot ?? persisted.profileSnapshot }
   }
   return persisted
 }
@@ -311,6 +312,7 @@ export function writeExamRunRecoveryCheckpointSynchronously(
   }
 
   const key = examRunRecoveryKey(run.id, run.editorToken)
+  const journaled = withoutProfileSnapshot(run)
   const existing = storage.getItem(key)
   if (existing) {
     let snapshot: ActiveExamRun | undefined
@@ -326,13 +328,23 @@ export function writeExamRunRecoveryCheckpointSynchronously(
           const { editorLeaseExpiresAt: _lease, ...rest } = candidate
           return JSON.stringify(rest)
         }
-        if (withoutLease(snapshot) !== withoutLease(run)) {
+        if (withoutLease(withoutProfileSnapshot(snapshot)) !== withoutLease(journaled)) {
           throw new ExamRunEditorRevisionError(run.id)
         }
         return key
       }
     }
   }
-  storage.setItem(key, JSON.stringify(run))
+  storage.setItem(key, JSON.stringify(journaled))
   return key
+}
+
+/**
+ * The synchronous journal is written on every keystroke, so it leaves out the immutable profile snapshot (tens of KB)
+ * kept in IndexedDB; merges restore it from there.
+ */
+function withoutProfileSnapshot(run: ActiveExamRun): ActiveExamRun {
+  if (run.profileSnapshot === undefined) return run
+  const { profileSnapshot: _snapshot, ...rest } = run
+  return rest
 }

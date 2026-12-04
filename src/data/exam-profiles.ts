@@ -44,7 +44,3 @@ export function isSupportedCatti3Profile(profile: ExamProfile): boolean {
       && [`${profile.sourceLanguage}-to-zh`, `zh-to-${profile.sourceLanguage}`].includes(section.direction)
       && section.passages.every(p => ['zh', profile.sourceLanguage].includes(p.targetLanguage)))
 }
-export async function initExamProfiles(api: { listExamProfiles: () => Promise<ExamProfile[]>; saveExamProfile: (p: ExamProfile) => Promise<void> }): Promise<ExamProfile[]> {
-  for (const profile of DEFAULT_EXAM_PROFILES) await api.saveExamProfile(profile)
-  return DEFAULT_EXAM_PROFILES
-}

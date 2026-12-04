@@ -37,4 +37,3 @@ export const EXERCISES: Exercise[] = CHINESE_DIRECTIONS.flatMap(({ sourceLanguag
 export function getExercisesForDirection(source: LanguageCode, target: LanguageCode, mode: WrittenPracticeMode): Exercise[] {
   return EXERCISES.filter(e => e.sourceLanguage === source && e.targetLanguage === target && e.mode === mode)
 }
-export function getExerciseById(id: string): Exercise | undefined { return EXERCISES.find(e => e.id === id) }

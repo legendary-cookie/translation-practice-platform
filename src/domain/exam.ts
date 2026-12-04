@@ -102,7 +102,7 @@ export function decrementTimers(
   }
 }
 
-export function canAdvanceSection(run: ActiveExamRun, profile: ExamProfile): boolean {
+function canAdvanceSection(run: ActiveExamRun, profile: ExamProfile): boolean {
   return run.currentSectionIndex < profile.sections.length - 1
 }
 
@@ -156,7 +156,7 @@ export function countTextUnits(text: string, language: LanguageCode): number {
     const nonCjkWords = nonCjk.length > 0 ? nonCjk.split(/\s+/).filter(Boolean).length : 0
     return cjkMatches.length + nonCjkWords
   }
-  // Word count for spaced/alphabetic languages (en, fr, es, ru, ar, hi)
+  // Word count for space-separated languages (en, ru)
   return trimmed.split(/\s+/).filter(Boolean).length
 }
 

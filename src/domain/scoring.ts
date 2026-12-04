@@ -119,6 +119,16 @@ export class FeedbackValidationError extends Error {
 
 const scoreDimensions: ScoreDimension[] = ['accuracy', 'terminology', 'grammar', 'fluency', 'taskStyle']
 
+/** Meaning transfer carries the most weight, as in CATTI marking; the other four dimensions share the rest. */
+export const overallScoreWeights: Record<ScoreDimension, number> = { accuracy: 0.4, terminology: 0.2, grammar: 0.15, fluency: 0.15, taskStyle: 0.1 }
+/** Polished wording cannot lift a translation whose meaning is wrong: the total is at most accuracy + this margin. */
+export const overallScoreAccuracyMargin = 25
+
+export function weightedOverallScore(dimensions: Record<ScoreDimension, number>): number {
+  const weighted = scoreDimensions.reduce((total, dimension) => total + dimensions[dimension] * overallScoreWeights[dimension], 0)
+  return Math.round(Math.min(weighted, dimensions.accuracy + overallScoreAccuracyMargin))
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -254,7 +264,7 @@ export function validateFeedback(raw: unknown, context: FeedbackValidationContex
     normalizeScore(suppliedOverall, 'overallScore')
   }
   // Keep the persisted/displayed total coherent with the validated rubric dimensions.
-  const overallScore = Math.round(scoreDimensions.reduce((total, dimension) => total + dimensions[dimension], 0) / scoreDimensions.length)
+  const overallScore = weightedOverallScore(dimensions)
 
   return {
     summary: requiredText(raw.summary, 'summary'),

@@ -15,7 +15,7 @@ export type OfflineCheckResult = {
   keyTerms: { source: string; accepted: string[]; found: boolean }[]
   length: { actual: number; reference: number; ratio: number; status: 'possible omission' | 'possible padding' | 'within range' }
   similarity: number
-  checks: { paragraphs: boolean; numbers: boolean; keyTerms: boolean; length: boolean; closeness: boolean }
+  checks: { paragraphs: boolean; numbers: boolean; keyTerms: boolean; length: boolean }
 }
 
 /** Digits and explicit units only: this deliberately does not infer written-out numbers. */
@@ -203,6 +203,57 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
   }))
 }
 
+/** Letters and digits of space-separated scripts; a key term may not start in the middle of such a word. */
+const WORD_CHAR = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}]/u
+function foldTermText(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/ё/gu, 'е').replace(/[\s\u2010-\u2015-]+/gu, ' ')
+}
+/**
+ * Accepted key terms are written as stems or prefixes ("urbani", "урбанизац", "water-saving cit"), so a match may
+ * continue into a longer word (inflection) but must start at a word boundary: "operating" is not found in
+ * "cooperating". Hyphens and spaces are interchangeable, and ё equals е.
+ */
+export function containsTerm(text: string, accepted: string): boolean {
+  const needle = foldTermText(accepted).trim()
+  if (!needle) return false
+  const haystack = foldTermText(text)
+  const needsBoundary = WORD_CHAR.test(needle[0])
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+    if (!needsBoundary || at === 0 || !WORD_CHAR.test(haystack[at - 1])) return true
+  }
+  return false
+}
+type AlignedRow = { paragraph?: number; part?: number }
+/**
+ * Pairs translated paragraphs with source paragraphs in order, maximising total similarity to the references, so a
+ * skipped middle paragraph is reported as missing instead of shifting every later comparison. When the counts match,
+ * paragraphs pair one to one. Unpaired translated paragraphs keep their own row after the paragraph they follow.
+ */
+function alignParagraphs(parts: string[], paragraphs: OfflineCheckInput['paragraphs']): AlignedRow[] {
+  const m = parts.length, n = paragraphs.length
+  if (m === n || !m || !n) {
+    return Array.from({ length: Math.max(m, n) }, (_, i) => ({ paragraph: i < n ? i : undefined, part: i < m ? i : undefined }))
+  }
+  // Each pairing earns its similarity plus 1, so the alignment always pairs min(m, n) paragraphs, then prefers similarity.
+  const score = parts.map(part => paragraphs.map(p => 1 + roughSimilarity(part, p.reference) / 100))
+  const best = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0))
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      best[i][j] = Math.max(score[i][j] + best[i + 1][j + 1], best[i + 1][j], best[i][j + 1])
+    }
+  }
+  const rows: AlignedRow[] = []
+  let i = 0, j = 0
+  while (i < m && j < n) {
+    // On ties, pair first, so equally plausible alignments keep the original order and report gaps at the end.
+    if (best[i][j] === score[i][j] + best[i + 1][j + 1]) rows.push({ paragraph: j++, part: i++ })
+    else if (best[i][j] === best[i][j + 1]) rows.push({ paragraph: j++ })
+    else rows.push({ part: i++ })
+  }
+  while (j < n) rows.push({ paragraph: j++ })
+  while (i < m) rows.push({ part: i++ })
+  return rows
+}
 export function checkTranslation(input: OfflineCheckInput): OfflineCheckResult {
   const { translation, paragraphs, targetLanguage } = input
   const trimmed = translation.trim(), empty = !trimmed
@@ -214,20 +265,23 @@ export function checkTranslation(input: OfflineCheckInput): OfflineCheckResult {
     numericTokens(paragraphs.map(p => p.source).join('\n\n'), input.sourceLanguage),
     empty ? [] : numericTokens(translation, targetLanguage),
   )
-  const lower = translation.toLowerCase()
-  const keyTerms = input.keyTerms.map(term => ({ ...term, found: !empty && term.accepted.some(s => s.trim() && lower.includes(s.toLowerCase())) }))
+  const keyTerms = input.keyTerms.map(term => ({ ...term, found: !empty && term.accepted.some(accepted => containsTerm(translation, accepted)) }))
   const actual = length(translation, targetLanguage), reference = length(referenceText, targetLanguage)
   const ratio = reference ? actual / reference : 0
   const status = ratio < 0.6 ? 'possible omission' : ratio > 1.6 ? 'possible padding' : 'within range'
   const similarity = roughSimilarity(translation, referenceText)
+  const rows = alignParagraphs(parts, paragraphs)
   const alignment = { expected: paragraphs.length, actual: parts.length, passed: !empty && parts.length === paragraphs.length,
-    missingIndexes: paragraphs.flatMap((_, i) => parts[i] ? [] : [i + 1]) }
+    missingIndexes: paragraphs.flatMap((_, i) => rows.some(row => row.paragraph === i && row.part !== undefined) ? [] : [i + 1]) }
   return { empty, paragraphAlignment: alignment,
-    paragraphs: Array.from({ length: Math.max(paragraphs.length, parts.length) }, (_, i) => ({ index: i + 1,
-      source: paragraphs[i]?.source ?? '', reference: paragraphs[i]?.reference ?? '', translation: parts[i] ?? '',
-      similarity: roughSimilarity(parts[i] ?? '', paragraphs[i]?.reference ?? ''),
-    })), numbers, keyTerms, length: { actual, reference, ratio, status }, similarity,
+    paragraphs: rows.map((row, i) => {
+      const paragraph = row.paragraph === undefined ? undefined : paragraphs[row.paragraph]
+      const part = row.part === undefined ? '' : parts[row.part]
+      return { index: i + 1, source: paragraph?.source ?? '', reference: paragraph?.reference ?? '', translation: part,
+        similarity: roughSimilarity(part, paragraph?.reference ?? '') }
+    }), numbers, keyTerms, length: { actual, reference, ratio, status }, similarity,
+    // Rough similarity stays informational: one reference cannot decide whether a translation is close enough.
     checks: { paragraphs: alignment.passed, numbers: !empty && numbers.every(n => n.found), keyTerms: !empty && keyTerms.every(t => t.found),
-      length: !empty && status === 'within range', closeness: !empty && similarity > 0 },
+      length: !empty && status === 'within range' },
   }
 }

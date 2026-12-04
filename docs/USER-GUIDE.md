@@ -26,13 +26,13 @@ In this guide, **choose** means click once with a mouse, or tap once on a phone.
 
 Use a Windows computer that supports x64 apps. These downloads do not install on a Mac, an iPhone, or an iPad.
 
-1. Open the [Lingo Practice 0.2.0 download page](https://github.com/legendary-cookie/translation-practice-platform/releases/tag/v0.2.0).
+1. Open the [Lingo Practice 0.2.1 download page](https://github.com/legendary-cookie/translation-practice-platform/releases/tag/v0.2.1).
 2. Find **Assets** near the bottom of the page. If the file list is closed, choose **Assets** to open it.
-3. Choose **Lingo-Practice-Setup-0.2.0.exe**. You can also use this [direct Windows installer download](https://github.com/legendary-cookie/translation-practice-platform/releases/download/v0.2.0/Lingo-Practice-Setup-0.2.0.exe).
+3. Choose **Lingo-Practice-Setup-0.2.1.exe**. You can also use this [direct Windows installer download](https://github.com/legendary-cookie/translation-practice-platform/releases/download/v0.2.1/Lingo-Practice-Setup-0.2.1.exe).
 4. Wait for the download to finish. Open your **Downloads** folder and double-click that file.
 5. Follow the installation window's instructions. When installation finishes, open **Lingo Practice** from the Windows Start menu.
 
-   ![The GitHub download page. Under Assets, the file Lingo-Practice-Setup-0.2.0.exe is outlined in red.](images/00-download-page.png)
+   ![The GitHub download page. Under Assets, the file Lingo-Practice-Setup-0.2.1.exe is outlined in red.](images/00-download-page.png)
 
 This is an early test release. Windows may show an unknown-publisher warning because the installer has no publisher signature. Check that you downloaded the exact file linked above. If Windows blocks it and you are unsure, stop and ask someone you trust to help; you do not need to turn off Windows security.
 
@@ -42,8 +42,8 @@ This is an early test release. Windows may show an unknown-publisher warning bec
 
 An **APK** is an Android app installation file. This release is downloaded from GitHub, rather than installed through Google Play.
 
-1. On your phone, open the [Lingo Practice 0.2.0 download page](https://github.com/legendary-cookie/translation-practice-platform/releases/tag/v0.2.0).
-2. Under **Assets**, choose **Lingo-Practice-0.2.0-debug.apk**. Here is the [direct Android download](https://github.com/legendary-cookie/translation-practice-platform/releases/download/v0.2.0/Lingo-Practice-0.2.0-debug.apk).
+1. On your phone, open the [Lingo Practice 0.2.1 download page](https://github.com/legendary-cookie/translation-practice-platform/releases/tag/v0.2.1).
+2. Under **Assets**, choose **Lingo-Practice-0.2.1-debug.apk**. Here is the [direct Android download](https://github.com/legendary-cookie/translation-practice-platform/releases/download/v0.2.1/Lingo-Practice-0.2.1-debug.apk).
 3. Wait for the download to finish. Open the downloaded file from your browser's downloads or your phone's file app.
 4. Android may ask whether the browser or file app is allowed to install this download. Read the message carefully. Allow installation from that app only if you trust the download linked above. The wording varies between phones.
 5. Choose **Install**, then **Open**. Later, open **Lingo Practice** from your phone's app list.
@@ -219,6 +219,6 @@ Your work is saved **on the device and in the app you used**. It does not automa
 | A screen reader announces colours or text sizes | This may be the reader's formatting-announcement setting. Ask a helper to check that setting if needed. Full screen-reader support is still being checked in this release. |
 | An installation or update is refused | Keep any existing app and data. Note the exact message and ask for help before uninstalling anything. |
 
-If you need help, [open a GitHub issue](https://github.com/legendary-cookie/translation-practice-platform/issues) or ask the person who helped you install the app. Explain what you chose, what you expected, and what appeared. Include Windows or Android and the app version, **0.2.0**. Leave out private answers, recordings, and access keys.
+If you need help, [open a GitHub issue](https://github.com/legendary-cookie/translation-practice-platform/issues) or ask the person who helped you install the app. Explain what you chose, what you expected, and what appeared. Include Windows or Android and the app version, **0.2.1**. Leave out private answers, recordings, and access keys.
 
-For technical details and known limits, see the [release notes](https://github.com/legendary-cookie/translation-practice-platform/releases/tag/v0.2.0) and [verification report](runbooks/2026-10-16-phone-accessibility-and-local-ai.md).
+For technical details and known limits, see the [release notes](https://github.com/legendary-cookie/translation-practice-platform/releases/tag/v0.2.1) and [verification report](runbooks/2026-10-16-phone-accessibility-and-local-ai.md).

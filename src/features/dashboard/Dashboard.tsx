@@ -6,6 +6,7 @@ import { getLanguage } from '../../domain/languages'
 import type { LocalModelProgress } from '../../ai/local-provider'
 import type { ActiveExamRun, ConsolidatedExamResult, Exercise, SessionRecord } from '../../domain/types'
 import { formatSeconds } from '../../domain/exam'
+import { sessionOverallScore } from '../../domain/scoring'
 import { useRecoveryCountdown } from '../exam/use-recovery-countdown'
 import type { SessionHistoryStatus } from '../practice/session-history'
 
@@ -148,7 +149,7 @@ export function Dashboard({
                 <div className="activity-row" key={session.id}>
                   <span>{getLanguage(session.sourceLanguage).nativeLabel} → {getLanguage(session.targetLanguage).nativeLabel}</span>
                   <strong>
-                    {session.feedback.overallScore}/100
+                    {sessionOverallScore(session.feedback)}/100
                     <small className="muted-label" style={{ display: 'block', fontSize: '0.65rem' }}>{t("Practice estimate")}</small>
                   </strong>
                 </div>

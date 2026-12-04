@@ -119,14 +119,25 @@ export class FeedbackValidationError extends Error {
 
 const scoreDimensions: ScoreDimension[] = ['accuracy', 'terminology', 'grammar', 'fluency', 'taskStyle']
 
-/** Meaning transfer carries the most weight, as in CATTI marking; the other four dimensions share the rest. */
-export const overallScoreWeights: Record<ScoreDimension, number> = { accuracy: 0.4, terminology: 0.2, grammar: 0.15, fluency: 0.15, taskStyle: 0.1 }
+/** Meaning transfer carries the most weight, as in CATTI marking; the other four share the rest. In twentieths. */
+export const overallScoreWeights: Record<ScoreDimension, number> = { accuracy: 8, terminology: 4, grammar: 3, fluency: 3, taskStyle: 2 }
 /** Polished wording cannot lift a translation whose meaning is wrong: the total is at most accuracy + this margin. */
 export const overallScoreAccuracyMargin = 25
 
 export function weightedOverallScore(dimensions: Record<ScoreDimension, number>): number {
-  const weighted = scoreDimensions.reduce((total, dimension) => total + dimensions[dimension] * overallScoreWeights[dimension], 0)
+  // Integer weights and one division keep exact halves exact, so 56.5 rounds to 57.
+  const weighted = scoreDimensions.reduce((total, dimension) => total + dimensions[dimension] * overallScoreWeights[dimension], 0) / 20
   return Math.round(Math.min(weighted, dimensions.accuracy + overallScoreAccuracyMargin))
+}
+
+/**
+ * The overall estimate of a saved written session, recomputed from its dimensions so sessions saved before the
+ * weighting changed compare on the same scale. Falls back to the stored total when the dimensions are incomplete.
+ */
+export function sessionOverallScore(feedback: { overallScore: number; dimensions?: Partial<Record<ScoreDimension, number>> }): number {
+  const dimensions = feedback.dimensions
+  if (!dimensions || !scoreDimensions.every(dimension => Number.isFinite(dimensions[dimension]))) return feedback.overallScore
+  return weightedOverallScore(dimensions as Record<ScoreDimension, number>)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

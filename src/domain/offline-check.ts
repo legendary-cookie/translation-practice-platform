@@ -203,10 +203,15 @@ function matchFigures(sourceTokens: NumberToken[], translatedTokens: NumberToken
   }))
 }
 
-/** Letters and digits of space-separated scripts; a key term may not start in the middle of such a word. */
-const WORD_CHAR = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}]/u
+/** Scripts written without spaces between words, where a term may start anywhere. */
+const UNSPACED_SCRIPT = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
+/** Whether text ends inside a word: its last code point, with any combining marks, is a letter or digit of a spaced script. */
+function endsInWord(text: string): boolean {
+  const last = /([\p{L}\p{N}])\p{M}*$/u.exec(text)
+  return !!last && !UNSPACED_SCRIPT.test(last[1])
+}
 function foldTermText(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/ё/gu, 'е').replace(/[\s\u2010-\u2015-]+/gu, ' ')
+  return text.normalize('NFKC').toLowerCase().normalize('NFC').replace(/ё/gu, 'е').replace(/ς/gu, 'σ').replace(/[\s\u2010-\u2015-]+/gu, ' ')
 }
 /**
  * Accepted key terms are written as stems or prefixes ("urbani", "урбанизац", "water-saving cit"), so a match may
@@ -217,25 +222,27 @@ export function containsTerm(text: string, accepted: string): boolean {
   const needle = foldTermText(accepted).trim()
   if (!needle) return false
   const haystack = foldTermText(text)
-  const needsBoundary = WORD_CHAR.test(needle[0])
+  const needsBoundary = /^[\p{L}\p{N}]/u.test(needle) && !UNSPACED_SCRIPT.test(needle)
   for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-    if (!needsBoundary || at === 0 || !WORD_CHAR.test(haystack[at - 1])) return true
+    if (!needsBoundary || !endsInWord(haystack.slice(0, at))) return true
   }
   return false
 }
 type AlignedRow = { paragraph?: number; part?: number }
 /**
  * Pairs translated paragraphs with source paragraphs in order, maximising total similarity to the references, so a
- * skipped middle paragraph is reported as missing instead of shifting every later comparison. When the counts match,
- * paragraphs pair one to one. Unpaired translated paragraphs keep their own row after the paragraph they follow.
+ * skipped middle paragraph is reported as missing instead of shifting every later comparison. Unpaired translated
+ * paragraphs keep their own row after the paragraph they follow.
  */
 function alignParagraphs(parts: string[], paragraphs: OfflineCheckInput['paragraphs']): AlignedRow[] {
   const m = parts.length, n = paragraphs.length
-  if (m === n || !m || !n) {
+  if (!m || !n) {
     return Array.from({ length: Math.max(m, n) }, (_, i) => ({ paragraph: i < n ? i : undefined, part: i < m ? i : undefined }))
   }
-  // Each pairing earns its similarity plus 1, so the alignment always pairs min(m, n) paragraphs, then prefers similarity.
-  const score = parts.map(part => paragraphs.map(p => 1 + roughSimilarity(part, p.reference) / 100))
+  // A pairing earns 1000 plus its similarity in tenths: integers, so ties compare exactly. Leaving a gap costs a whole
+  // pairing, which similarity outweighs only when the content clearly fits another paragraph. So equal counts still
+  // reveal an omitted paragraph plus an added one.
+  const score = parts.map(part => paragraphs.map(p => 1000 + Math.round(roughSimilarity(part, p.reference) * 10)))
   const best = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0))
   for (let i = m - 1; i >= 0; i--) {
     for (let j = n - 1; j >= 0; j--) {
@@ -271,8 +278,9 @@ export function checkTranslation(input: OfflineCheckInput): OfflineCheckResult {
   const status = ratio < 0.6 ? 'possible omission' : ratio > 1.6 ? 'possible padding' : 'within range'
   const similarity = roughSimilarity(translation, referenceText)
   const rows = alignParagraphs(parts, paragraphs)
-  const alignment = { expected: paragraphs.length, actual: parts.length, passed: !empty && parts.length === paragraphs.length,
-    missingIndexes: paragraphs.flatMap((_, i) => rows.some(row => row.paragraph === i && row.part !== undefined) ? [] : [i + 1]) }
+  const missingIndexes = paragraphs.flatMap((_, i) => rows.some(row => row.paragraph === i && row.part !== undefined) ? [] : [i + 1])
+  const alignment = { expected: paragraphs.length, actual: parts.length, missingIndexes,
+    passed: !empty && parts.length === paragraphs.length && !missingIndexes.length }
   return { empty, paragraphAlignment: alignment,
     paragraphs: rows.map((row, i) => {
       const paragraph = row.paragraph === undefined ? undefined : paragraphs[row.paragraph]

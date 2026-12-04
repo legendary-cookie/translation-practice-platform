@@ -6,6 +6,9 @@
   - A key term must start a word, so "operating" no longer counts inside "cooperating". Hyphens and spaces are interchangeable, and ё equals е.
   - Translated paragraphs are paired with source paragraphs by content. A skipped middle paragraph is now reported as missing, and the later rows still compare the right paragraphs. This also catches a skipped paragraph hidden by an added one when the counts match.
   - The always-passing "closeness" check is removed. Rough similarity is still shown, labelled as not a grade.
+  - Figures keep their sign: "-5%", "−3.2", "负3.2%", "零下5度", "minus 5" and "минус 5" are negative, and "+5" no longer satisfies "-5". Hyphens ("COVID-19"), range dashes and list bullets are not signs.
+  - Figures written in parts are read as one number: 1万5000 = 15 000, 3亿2000万 = 320 million, "1 млн 200 тыс." = 1.2 million.
+  - A figure the check cannot confirm is shown as "Check by hand" instead of passing or failing. This covers a sign written in words on one side only ("-5%" and "fell by 5%"), and a number written in words in the translation ("three projects", "三个项目", "три проекта").
 - The overall AI practice estimate now weights meaning transfer (accuracy 40%, terminology 20%, grammar 15%, fluency 15%, task and style 10%) and is at most 25 points above accuracy. A translation with accuracy 0 and four perfect scores now gets 25 instead of 80. Home, Progress and feedback pages recompute saved written sessions from their dimension scores, so old and new sessions compare on one scale. Mock exam totals saved earlier keep the old formula.
 - Home shows an offline-only mock exam as "Offline check" instead of "0 / N".
 - Mock exam clock:
